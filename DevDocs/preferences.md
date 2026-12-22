@@ -10,55 +10,53 @@
 
 ### §1.1 Goals
 
-Extend the existing Preferences window with three capabilities, reachable directly from the menu bar "Open Preferences…" entry:
+The Preferences window, opened from the menu bar's "Open Preferences…", covers three needs beyond status and visibility toggles:
 
-1. **Pet management**: choose which pet theme is active; support uploading custom themes (one GIF per PetState + a theme name), parsing the GIFs at runtime as the animation for each state.
+1. **Pet management**: choose which pet theme is active; import custom themes (one GIF per PetState, or a Codex pet package).
 2. **Appearance**: Light / Dark / System.
-3. **Listener settings**: check which AI terminals to listen to (Claude Code); Claude Code is checked by default.
+3. **Listener settings**: whether Hopet listens to Claude Code; on by default.
 
 These settings are persisted to `~/.hopet/config.json` and restored on launch.
 
 ### §1.2 Non-Goals (not in v0.2)
 
-- `.hopettheme` zip container distribution + zip slip extraction safety checks (reserved for v0.3). For now a zip is only used as a "one-off import container" (see §5.3.A), not as a distribution format.
+- `.hopettheme` zip container distribution + zip slip extraction safety checks (reserved for v0.3). A zip is only used as a "one-off import container" (see §5.3.B), not as a distribution format.
 - Theme marketplace / remote sync.
 - Customizing `accentOverrides` and `glyphs` in custom themes.
 - Editing custom theme author metadata, version numbers, signatures.
 
-> Codex was removed as a session source: the Claude-only fork needs no `~/.codex` access, so the Codex CLI hooks, the `~/.codex/hooks.json` / `config.toml` installer and the Codex VSCode / Cursor rollout watcher are gone. Importing Codex pet packages as themes is unaffected (see features.md).
+> Codex is only supported as a source of pet themes (§5), not of sessions; see [architecture.md §8.5](./architecture.md#85-codex-hooks-removed).
 
 ---
 
 ## §2 Entry Point and Window
 
-- Menu bar entry: keep the existing "Open Preferences…" menu item in `MenuBarItem.swift`; **no new menu items**.
-- Window: reuse the `PreferencesWindowController` singleton (NSWindow + SwiftUI HostingController). Window configuration:
+- Menu bar entry: "Open Preferences…" in `MenuBarItem.swift`.
+- Window: `PreferencesWindowController` keeps one window (NSWindow + SwiftUI hosting controller) and brings it to the front when opened again.
   - `styleMask` includes `.fullSizeContentView`, `titlebarAppearsTransparent = true`, `titleVisibility = .hidden`.
   - Lets the pixel background extend from top to bottom; the red/yellow/green buttons float over the pixel background and keep the system look (§11.2.3).
-- The top tab bar is rendered by the custom-drawn `PixelTabBar` (§11.2.2) and **no longer uses SwiftUI `TabView`**, so the system segmented control does not steal focus and break the overall pixel feel.
-- Tab order: **Appearance** sits between **Themes** and **Hooks**. The Bindings and Notifications tabs were removed (theme choice lives in Themes; banners are not implemented).
-
-Final tab order:
+- The top tab bar is the custom-drawn `PixelTabBar` (§11.2.2) instead of SwiftUI `TabView`, whose system segmented control would break the pixel look.
+- `PreferencesTab` owns the tab order:
 
 ```
 Overview · Themes · Appearance · Hooks · Behavior · About
 ```
 
-Listener settings stay in the **Hooks** tab rather than getting a new tab, to avoid splitting them from the existing HookDoctor / install flow.
+There is no Bindings tab (theme choice lives in Themes) and no Notifications tab (banners are not implemented). Listener settings live in the **Hooks** tab rather than a tab of their own, to keep them next to the Doctor.
 
 ---
 
 ## §3 Tab Mapping
 
-| User need | Location | Change overview |
+| User need | Location | What it offers |
 |---|---|---|
-| Pet management | Enhance `ThemesTab` | Add "Import Theme…" button, custom theme list items, Delete button; render the theme preview first frame with `FrameAnimationView` (replacing the 🦭 placeholder); wrap per the §11 pixel style spec |
-| Appearance | New `AppearanceTab` | Single picker (Light / Dark / System), applied live; rendered per the §11 pixel style spec |
-| Listener settings | Rework `HooksTab` | Collapse the Install/Uninstall button pair into a toggle list; Claude Code on by default; rendered per the §11 pixel style spec |
+| Pet management | `ThemesTab` | "Import Theme…", theme list with animated preview, Apply, and Delete for user themes |
+| Appearance | `AppearanceTab` | One segmented control (Light / Dark / System), applied live |
+| Listener settings | `HooksTab` | Listener toggle for Claude and the Hook Doctor. No install or uninstall button: hooks are installed at launch (§6.1) |
 
-Overview keeps the pet status summary and session list, and provides quick Display toggles; Behavior holds the notch bar and fallback top-bar toggles.
+Overview shows the pet status, the session list and quick Display toggles; Behavior holds the notch bar and fallback top-bar toggles; About shows the version and the feedback link.
 
-> **Overall style constraint**: the visual spec for all tab content is in §11, sharing the same language as the pet bubble and notch bar (pixel pitch=2, stepped corners, hard black stroke, block shadow, top highlight, light/dark adaptive).
+> **Overall style constraint**: the visual spec for all tab content is in §11, sharing the pixel shell of the pet bubbles (pixel pitch=2, stepped corners, hard black stroke, block shadow, top highlight, light/dark adaptive).
 
 ---
 
@@ -66,46 +64,17 @@ Overview keeps the pet status summary and session list, and provides quick Displ
 
 ### §4.1 Change `FrameAnimation` to an enum (breaking, App-internal only)
 
-Current shape:
+`FrameAnimation` in `Sources/Hopet/Theme/ThemePackage.swift` is an enum with one case per kind of animation source:
 
-```swift
-public struct FrameAnimation: Hashable, Sendable {
-    public let resourceDirectory: String
-    public let framesPerSecond: Double
-}
-```
+- `bundlePNG`: a PNG frame directory in the app's resource bundle, at a fixed frame rate. Used by the built-in theme; the frames come from `scripts/build-pet-animation.py`.
+- `gifFile`: one GIF of a user theme, with its own frame delays.
+- `codexPetSpriteSheet`: one row of an imported Codex pet atlas.
 
-Changed to:
-
-```swift
-public enum FrameAnimation: Hashable, Sendable {
-    /// Built-in theme: PNG frame sequence directory inside the Bundle. Reuses the existing build-pet-animation.py output.
-    case bundlePNG(directory: String, framesPerSecond: Double)
-
-    /// User theme: ~/.hopet/themes/<id>/<state>.gif
-    case gifFile(url: URL)
-}
-```
-
-Breaking impact:
-
-- `DefaultTheme.hopiAnimations()` now constructs `.bundlePNG(directory:framesPerSecond:)`, behaviorally equivalent.
-- All `FrameAnimation(resourceDirectory:framesPerSecond:)` call sites (grep the whole repo during implementation) change to `.bundlePNG(...)`.
-- Code reading `framesPerSecond` (inside `FrameAnimationView`) changes to a switch over the enum.
-
-No third case is exposed. `accentOverrides` / `glyphs` are unrelated to the enum and unaffected.
+An enum lets `FrameAnimationView` (§6.3) pick the renderer while callers stay the same.
 
 ### §4.2 `ThemePackage` extension
 
-```swift
-public struct ThemePackage {
-    // …existing fields unchanged…
-    public let isUserProvided: Bool      // default false; true for user themes, which can be deleted in ThemesTab
-    public let sourceDirectory: URL?     // absolute path of the user theme directory; nil means built-in
-}
-```
-
-`DefaultTheme.hopi` explicitly passes `isUserProvided: false, sourceDirectory: nil`.
+`ThemePackage` marks user themes with `isUserProvided` and `sourceDirectory` (the theme's folder; `nil` for the built-in theme). ThemesTab only offers Delete when `isUserProvided` is true.
 
 ### §4.3 Preference Keys
 
@@ -125,19 +94,21 @@ The visibility toggles live in `UserDefaults` instead, so the toggles in Overvie
 |---|---|---|---|
 | `pet.visible` | Bool | `true` | Shows the pet window |
 | `notch.enabled` | Bool | `true` | Shows the notch bar |
-| `notch.fallbackBarEnabled` | Bool | `false` | Shows the top bar on displays without a notch; needs `notch.enabled`. Off by default so it does not cover the menu bar |
+| `notch.fallbackBarEnabled` | Bool | `false` | Shows the top bar on displays without a notch; needs `notch.enabled`. Off by default because it covers the top edge of other windows |
 
 Decoding `config.json` is tolerant per field, so one bad value never costs the user their other settings: a missing or invalid value falls back to that field's own default and unknown keys are ignored. A file that is not a JSON object, or has an unknown `version`, falls back to defaults entirely.
 
-`AITool.custom` is always on, is not stored in `HopetConfig` and has no toggle in the Hooks tab, so future extension tools do not silently drop events.
+`AITool.custom` is always on, is not stored in `HopetConfig` and has no toggle in the Hooks tab, so events tagged `custom` are never muted.
 
-Add `Sources/Hopet/Core/HopetConfig.swift`: a pure Codable value type + static `load()` / `save()`, falling back on errors rather than throwing.
+`HopetConfig` is a pure Codable value type; `load()` and `save()` fall back or log a warning on errors rather than throwing.
 
 ---
 
 ## §5 Custom Theme File Protocol
 
 ### §5.1 Directory structure
+
+A GIF theme:
 
 ```
 ~/.hopet/themes/
@@ -153,81 +124,100 @@ Add `Sources/Hopet/Core/HopetConfig.swift`: a pure Codable value type + static `
     error-interrupted.gif
 ```
 
-File names strictly match `PetState.rawValue` (see `Sources/Hopet/Models/PetState.swift`), 8 GIF files in total. **Any one missing = invalid theme** (validated in §5.3).
+File names strictly match `PetState.rawValue` (see `Sources/Hopet/Models/PetState.swift`), 8 GIF files in total. **Any one missing = invalid theme**: it is skipped when themes are loaded.
+
+An imported Codex pet has only two files, `manifest.json` and the original `spritesheet.png` or `spritesheet.webp`.
 
 ### §5.2 manifest.json
+
+Written by the importer, read by `UserThemeStore`; `UserThemeManifest` owns the schema.
 
 ```jsonc
 {
   "schemaVersion": 1,
   "id": "user.<slug>.<uuid8>",
   "name": "<user input>",
-  "createdAt": "2026-05-09T12:34:56Z"
+  "createdAt": "2026-05-09T12:34:56Z",
+  // Codex pets only:
+  "assetFormat": "codex-pet",
+  "codexPet": { /* the fields of pet.json, see §5.3.B */ }
 }
 ```
 
 Field descriptions:
 
-- `schemaVersion`: currently fixed at `1`; future field extensions migrate by version number.
+- `schemaVersion`: must be `1`; themes with another version are skipped.
 - `id`: generated by the App, format `user.<slug>.<uuid8>`.
-  - `slug`: the user-entered name normalized (lowercase, ASCII, spaces to hyphens, non-alphanumerics stripped); an empty slug becomes `theme`.
-  - `uuid8`: first 8 characters of a UUID; prevents name collisions.
-  - Does not overlap the built-in `hopi.default` namespace (the `user.` prefix is strictly reserved).
-- `name`: display name entered by the user in the import sheet, max 32 characters (UTF-8 truncation).
-- `createdAt`: ISO8601 string, used only as display metadata, not for sorting logic.
+  - `slug`: the theme name in lowercase, with runs of spaces, `-` and `_` turned into one hyphen and all characters other than letters and digits removed, cut to 24 characters. Letters of any script are kept. An empty slug becomes `theme`.
+  - `uuid8`: first 8 characters of a UUID, lowercase; prevents name collisions.
+  - The `user.` prefix keeps ids apart from the built-in `hopi.default`.
+- `name`: display name entered by the user in the import sheet, with surrounding whitespace removed. There is no length limit.
+- `createdAt`: ISO8601 string. User themes are listed in this order, and the date is part of the theme's description.
+- `assetFormat`: `gif` or `codex-pet`. A missing value means `gif`; the importer omits it for GIF themes.
+- `codexPet`: the package's `pet.json` data; required when `assetFormat` is `codex-pet`.
 
-Launch-time scan: `ThemeStore.reload()` iterates `~/.hopet/themes/*/manifest.json`; directories that fail to decode are skipped with `HopetLog.warn` and do not block loading other themes.
+Loading: `ThemeStore.reload()` reads `~/.hopet/themes/*/manifest.json` at launch and after each import or delete; themes that fail to load are skipped with `HopetLog.warn` and do not block other themes.
 
 ### §5.3 Import flow (UI behavior)
 
-There are two entry paths, both leading to the same sheet:
+Both ways of filling the sheet (§5.3.A, §5.3.B) end in the same import step (§5.3.C).
 
 #### §5.3.A Manual 8-slot fill
 
 1. The user clicks "Import Theme…" in ThemesTab.
 2. A SwiftUI sheet appears, containing:
    - A theme name text field (required, non-empty after trimming).
-   - 8 GIF drag / choose slots (`PixelDropSlot`), ordered by `PetState.allCases`: idle → thinking → responding → toolUse → permissionPrompt → askUser → completed → errorInterrupted. Each slot shows the state's English name + a state-color dot.
-   - Each slot supports: dropping a GIF file onto it; clicking to open an NSOpenPanel (only `.gif` UTI allowed); once chosen, it shows the file name + a first-frame thumbnail.
-3. The "Import" button is enabled when: theme name non-empty ∧ all 8 slots filled. If any slot is empty the button is disabled and red text at the bottom of the sheet lists the missing state names.
+   - "Choose Folder / Zip…" (§5.3.B).
+   - 8 slots (`PixelDropSlot`), ordered by `PetState.allCases`. Each slot shows the state-color dot, the state's `rawValue`, and the chosen file name with a check mark, or a hint while empty.
+   - Dropping a file with the `.gif` extension onto a slot fills it, other files are ignored; clicking opens an NSOpenPanel limited to GIFs.
+3. The "Import" button is enabled when the theme name is non-empty and all 8 slots are filled (or a Codex pet was detected). While slots are empty, a line at the bottom of the sheet lists the missing states.
 
 #### §5.3.B Folder / `.zip` auto-scan
 
-`Sources/Hopet/Theme/UserThemeImporter.swift` provides `DirectoryScan(suggestedName, gifs, missing, issues, tmpDirToCleanUp?)`:
+"Choose Folder / Zip…" opens an NSOpenPanel for a folder or a `.zip`; dropping a folder or zip onto the sheet is not supported. `UserThemeImporter.scanDirectoryOrArchive(_:)` then returns a `DirectoryScan`, which replaces whatever the slots held:
 
-- After clicking "Import Theme…" in ThemesTab, the user can **drop in a whole** folder or `.zip` file
-- A `.zip` is extracted with `/usr/bin/ditto -x -k` into a temporary `_staging/<uuid>/` directory; the caller cleans it up after the scan
-- Names are matched against `PetState.rawValue` after "ignoring case and ignoring `-` / `_` / spaces", so `idle.gif` / `IDLE.gif` / `Idle.GIF` / `tool-use.gif` / `tool_use.gif` / `Tool Use.gif` are all recognized
-- When a state has multiple candidates, the first in alphabetical order is taken and the rest are recorded in `issues`
-- Unrecognized / non-`.gif` files are also recorded in `issues` and shown as a collapsible list at the bottom of the sheet
-- Fills both the sheet's theme name (`suggestedName`, derived from the normalized source folder name) and the 8 slots
+- A `.zip` is extracted with `/usr/bin/ditto -x -k` into a `hopet-import-<uuid8>` folder in the system's temporary directory. The sheet deletes it when it closes or when another source is chosen.
+- The scan looks in the chosen folder and in its direct subfolders; `__MACOSX` and hidden files are ignored.
 
-Whether filled manually or by auto-scan, both end up on the same persistence path:
+**Codex pet**: if there is a `pet.json`, the package is validated and the 8 slots are replaced by a summary.
+
+- `id`, `displayName` and `description` are required; `spritesheetPath` must be `spritesheet.png` or `spritesheet.webp`; `kind` is optional.
+- `spriteVersionNumber` selects the layout in `CodexPetSpriteLayout`: `1` or missing is 1536×1872 (8×9 cells), `2` is 1536×2288 (8×11 cells). Cells are 192×208. The file must really be a PNG or WebP of that size.
+- In each of the 9 standard rows the visible frames must be contiguous from the left, and v2 packages must have the exact frame count per row. Otherwise blank frames would be played.
+- More than one package in the source is an error.
+- States are mapped to atlas rows by `CodexPetStateMapping`; reasoning in [features.md §3.7.3](./features.md#373-quick-guide-to-custom-themes).
+
+**GIF theme**: otherwise `.gif` files are matched to states.
+
+- Subfolders are only searched when the chosen folder itself contains no GIF.
+- Names are compared with `PetState.rawValue` using only letters and digits and ignoring case, so `idle.gif` / `IDLE.gif` / `tool-use.gif` / `tool_use.gif` / `Tool Use.gif` are all recognized.
+- When several files match a state, the first one found is used; there is no guaranteed order. The others, and GIFs whose name matches no state, are listed in `issues`. Files without the `.gif` extension are ignored silently.
+- A source without any GIF is an error.
+
+The sheet shows `issues` as "Scan warnings". If the theme name is still empty, it is filled with `suggestedName`: the pet's `displayName`, or the folder / archive name with `-` and `_` turned into spaces.
 
 #### §5.3.C Persistence
 
-1. Generate `id = user.<slug>.<uuid8>`, create `~/.hopet/themes/<id>/`
-2. Validate each of the 8 source files in turn:
-   - UTI must be `public.gif` (prevents bypass by renaming the extension)
-   - `CGImageSourceCreateWithURL` must succeed with frame count ≥ 1
-3. Any validation failure → delete the partial directory, show the error in red, keep the sheet contents for correction
-4. All pass → copy the 8 GIFs into the directory, renamed to `<rawValue>.gif`
-5. Write `manifest.json`
-6. Close the sheet, trigger `ThemeStore.reload()`, the new theme appears in the list
-7. **Not set as active automatically**; the user clicks "Apply" in the list manually
+1. Validate before anything is written. GIF themes: the file's type must be GIF, and ImageIO must open it and report at least one frame. macOS derives the type from the file extension, so a PNG renamed to `.gif` currently passes both checks and becomes a still image. Codex pets are validated again as in §5.3.B
+2. Generate the id and create `~/.hopet/themes/<id>/`
+3. Copy the 8 GIFs, renamed to `<rawValue>.gif`, or the original sprite sheet
+4. Write `manifest.json`
+5. Close the sheet and call `ThemeStore.reload()`; the new theme appears in the list
+6. **Not set as active automatically**; the user clicks "Apply" in the list
+
+If validation fails, nothing was written. If a later step fails (disk full / permissions), the partial theme folder is deleted. In both cases the error is shown in red and the sheet keeps its contents for correction.
 
 #### §5.3.D Errors / edge cases
 
-- User cancels the sheet: no files are created; if from zip extraction, the caller cleans up `tmpDirToCleanUp`
-- Multiple imports with the same name (same slug): `uuid8` keeps ids from colliding, nothing is blocked; the ThemesTab list will show two themes with the same name. The doc records this as a known edge case; v0.2 does not deduplicate
-- File write failure (disk full / permissions): roll back copied files and delete the directory, keep the sheet
+- User cancels the sheet: nothing is imported, and an extracted zip is deleted
+- Several imports with the same name: `uuid8` keeps the ids apart and nothing is blocked; the list shows both themes under the same name
 
 ### §5.4 Deleting a custom theme
 
 - ThemesTab list items show a "Delete" button for themes with `isUserProvided == true`.
-- Clicking it shows an NSAlert confirmation ("Remove theme '<name>'? GIF files will be deleted.").
+- Clicking it shows a system confirmation dialog, "Remove '<name>'?", which names the folder that will be deleted.
 - After confirmation:
-  - If the theme is the current active one: first switch `activeThemeId` back to `"hopi.default"` and persist the config, then delete the directory.
+  - If the theme is the active one: first switch `activeThemeId` back to `"hopi.default"` and persist the config, then delete the directory.
   - Otherwise delete the directory directly.
 - The built-in `hopi.default` does not show a Delete button.
 
@@ -237,117 +227,64 @@ Whether filled manually or by auto-scan, both end up on the same persistence pat
 
 ### §6.1 Launch order
 
-`SceneRouter.boot()` inserts new steps into the existing `applicationDidFinishLaunching` flow (new steps in bold):
+`SceneRouter` creates `ConfigStore`, which reads `config.json` (§4.3), and `ThemeStore`. `SceneRouter.boot()` then runs in this order:
 
-1. `HopetPaths.ensureDirectories()` (existing; ensures `~/.hopet/themes/` exists).
-2. **`HopetConfig.load()`**: read `config.json`; if the file doesn't exist, use defaults and immediately `save()` to disk, establishing the first-install baseline.
-3. **`applyAppearance(config.appearance)`**: on SceneRouter's `@MainActor`, call `NSApp.appearance = NSAppearance(named: ...)`:
-   - `light` → `.aqua`
-   - `dark`  → `.darkAqua`
-   - `system` → `nil` (clear the override, follow the system)
-4. `ThemeStore` initialization: holds a `ConfigStore` reference at construction; calls `reload()`:
-   - Uses `[DefaultTheme.hopi]` as the base.
-   - Scans `~/.hopet/themes/*/manifest.json` and builds user `ThemePackage`s (with 8 `.gifFile(url:)` each).
-   - `activeThemeId = config.activeThemeId`; if the id is not in `themes`, fall back to `"hopi.default"` and write back to the config.
-5. **Call `HookInstaller.install/uninstall` according to `config.listeners`**: only change things when the current install state differs from the config, to avoid rewriting `~/.claude/settings.json` on every launch. A failure only does `HopetLog.warn` and does not affect launch.
-6. Afterwards: SocketServer / pet window startup etc. stay as they are.
+1. Create the `~/.hopet` folders and copy `hopet-emit`.
+2. If `config.json` does not exist, save the defaults, establishing the first-install baseline.
+3. Apply the appearance (§6.4).
+4. Install or refresh the hooks if needed (`ensureHooksInstalled()`, see [features.md §5.1](./features.md#51-first-time-installation-claude-code)). The listener toggle plays no role here: hooks stay installed while the listener is off (§11.6). A failure is logged and does not affect launch.
+5. `ThemeStore.reload()`: built-in theme first, then the user themes (§5.2). If the active id no longer exists, fall back to `hopi.default` and write that back.
+6. Subscribe to appearance and listener changes, then start the socket server, the timers, the pet window and the notch bar.
 
 ### §6.2 ConfigStore (@MainActor ObservableObject)
 
-Add `Sources/Hopet/Core/ConfigStore.swift`:
-
-```swift
-@MainActor
-public final class ConfigStore: ObservableObject {
-    @Published public private(set) var current: HopetConfig
-    public init(initial: HopetConfig) { self.current = initial }
-
-    public func update(_ mutate: (inout HopetConfig) -> Void) {
-        var next = current
-        mutate(&next)
-        guard next != current else { return }
-        current = next
-        do { try next.save() } catch { HopetLog.warn(...) }
-    }
-}
-```
+`Sources/Hopet/Core/ConfigStore.swift` holds the current `HopetConfig`. `update(_:)` changes it through a closure and saves it right away; an unchanged value is not written.
 
 Callers:
 
-- `AppearanceTab` injects it via `@ObservedObject` and binds it to the picker.
+- `AppearanceTab` writes `appearance`.
 - `HooksTab` writes `listeners`.
 - `ThemeStore` reads and writes `activeThemeId`.
+- `PetWindowController` reads `petPosition` and writes it when a drag ends.
 
-A failed save does not roll back the in-memory value: correct UI response takes priority, and the next successful save overwrites it. This matches the project's `Core/` principle of "error handling only at system boundaries" (see AGENTS.md §2.3).
+A failed save does not roll back the in-memory value: correct UI response takes priority, and the next successful save overwrites it. This matches the project's principle of "error handling only at system boundaries" (see AGENTS.md §2.3).
 
 ### §6.3 GIF rendering
 
-Add `Sources/Hopet/Pet/GIFAnimationView.swift`:
+`FrameAnimationView` dispatches on the `FrameAnimation` case (§4.1): `BundleFrameRenderer` plays PNG directories, `GIFAnimationView` plays GIFs, `CodexPetSpriteSheetView` plays atlas rows. All three loop, scale with `.scaledToFit()` and disable interpolation to keep hard pixels.
 
-- Input is a `URL` (pointing to `~/.hopet/themes/<id>/<state>.gif`).
-- Decode once at startup: read all frames with `CGImageSourceCreateWithURL(url, nil)`; for each frame read:
-  - `CGImageSourceCreateImageAtIndex` → `NSImage`
-  - `CGImageSourceCopyPropertiesAtIndex` → `kCGImagePropertyGIFDictionary` → `kCGImagePropertyGIFUnclampedDelayTime`, falling back to `kCGImagePropertyGIFDelayTime`, then to 0.1s.
-- Cumulative frame timeline: `durations: [TimeInterval]`, `totalDuration = sum`; each tick binary-searches the current frame index using `(elapsed % totalDuration)`. This preserves the GIF's embedded variable frame delays.
-- Rendering: `TimelineView(.animation(minimumInterval: minDuration))` wrapping `Image(nsImage:)`, scaled with `.scaledToFit()`, visually consistent with `FrameAnimationView`.
-- Caching: following the existing `FrameImageCache` pattern, add `GIFFrameCache` with key = `URL.path` + `mtime` (`.modificationDate` from `FileManager.default.attributesOfItem(...)`). After deleting/re-importing a theme the mtime changes and the cache invalidates automatically, no manual invalidate needed.
-
-`Sources/Hopet/Pet/FrameAnimationView.swift` becomes a dispatcher:
-
-```swift
-struct FrameAnimationView: View {
-    let animation: FrameAnimation
-    var body: some View {
-        switch animation {
-        case .bundlePNG(let dir, let fps): BundleFrameRenderer(directory: dir, fps: fps)
-        case .gifFile(let url):            GIFAnimationView(url: url)
-        }
-    }
-}
-```
-
-`BundleFrameRenderer` is the existing `FrameAnimationView` implementation inlined as a private View. The outer API shape is unchanged, so no call sites (`PetStageView` etc.) need changes.
+- **GIF timing**: all frames are decoded once through ImageIO, and each frame keeps its embedded delay (unclamped delay first, then the regular delay, 0.1s if there is none, at least 0.02s). A fixed frame rate would play GIFs with uneven delays wrong.
+- **Codex timing**: v2 rows use Codex's per-frame durations; v1 has no timing data and plays at 8 fps. Rows are cropped from the original atlas at runtime, which preserves its alpha channel and avoids a second copy on disk.
+- **Caching**: decoded GIFs and atlas rows are cached by path + modification time, so a replaced file is picked up without explicit invalidation.
 
 ### §6.4 Live appearance switching
 
-- The picker in `AppearanceTab` is bound to `config.appearance`.
-- `ConfigStore.update { $0.appearance = .dark }` triggers `objectWillChange`.
-- `SceneRouter` subscribes to `ConfigStore.$current.removeDuplicates(by: \.appearance)` and calls `applyAppearance(_:)` on each change.
-- SwiftUI views redraw naturally via `@Environment(\.colorScheme)`; the NSPanel / notch bar / bubbles all follow.
-- Timing: user actions take effect immediately, no restart needed. Persistence happens asynchronously (`ConfigStore.save` writes synchronously but a failure does not affect the UI).
+- The segmented control in `AppearanceTab` writes `appearance` through `ConfigStore`.
+- `SceneRouter` subscribes to appearance changes and sets `NSApp.appearance` to `.aqua`, `.darkAqua`, or `nil` for System (follow macOS).
+- SwiftUI views redraw naturally via `@Environment(\.colorScheme)`; Preferences and the bubbles follow. The notch bar is always black and does not change.
+- Timing: user actions take effect immediately, no restart needed.
 
 ---
 
 ## §7 Affected Code Points
 
-The table below reflects the implementation status of this spec in code. `§5.3.B` folder / `.zip` auto-scan is an active enhancement in the working tree; the other phases A–D have all landed.
+Where the panel and theme code lives:
 
-| File | Kind | Status |
-|---|---|---|
-| `Sources/Hopet/Core/HopetConfig.swift` | New | ✅ |
-| `Sources/Hopet/Core/ConfigStore.swift` | New | ✅ |
-| `Sources/Hopet/Theme/PixelChrome.swift` | New | ✅ Pixel base components promoted from SessionBubbleView |
-| `Sources/Hopet/Theme/PixelControls.swift` | New | ✅ PixelTabBar / PixelToggle / PixelSegmentedControl / PixelDropSlot / PixelScrollThumb / PixelGridBackground / PixelCard / PixelToggleRow etc. |
-| `Sources/Hopet/Pet/SessionBubbleView.swift` | Modified | ✅ Uses the promoted PixelChrome; permission / askUser / planApproval / legacyQuestion cards are implemented here |
-| `Sources/Hopet/Theme/ThemePackage.swift` | Modified | ✅ `FrameAnimation` enum + `ThemePackage.isUserProvided` / `sourceDirectory` |
-| `Sources/Hopet/Theme/DefaultTheme.swift` | Modified | ✅ |
-| `Sources/Hopet/Theme/ThemeStore.swift` | Modified | ✅ |
-| `Sources/Hopet/Theme/UserThemeImporter.swift` | New | ✅ 8-GIF validation / persistence / rollback; §5.3.B `DirectoryScan` (folder / zip auto-scan) is a working-tree enhancement |
-| `Sources/Hopet/Theme/UserThemeStore.swift` | New | ✅ |
-| `Sources/Hopet/Pet/FrameAnimationView.swift` | Modified | ✅ Dispatcher, containing private `BundleFrameRenderer` |
-| `Sources/Hopet/Pet/GIFAnimationView.swift` | New | ✅ ImageIO + GIFFrameCache (mtime key) |
-| `Sources/Hopet/Panel/PreferencesView.swift` | Modified | ✅ Custom-drawn `PixelTabBar` replaces SwiftUI `TabView` |
-| `Sources/Hopet/Panel/PreferencesPaneScaffold.swift` | New | ✅ |
-| `Sources/Hopet/Panel/ThemesTab.swift` | Modified | ✅ Import / Apply / Delete |
-| `Sources/Hopet/Panel/AppearanceTab.swift` | New | ✅ |
-| `Sources/Hopet/Panel/HooksTab.swift` | Modified | ✅ `PixelToggle` list + Doctor |
-| `Sources/Hopet/Panel/OverviewTab.swift` | Modified | ✅ Pet status summary + quick Display toggles (`pet.visible` / `notch.enabled`) |
-| `Sources/Hopet/Panel/BehaviorTab.swift` | New | ✅ Notch and fallback top-bar toggles |
-| `Sources/Hopet/Panel/AboutTab.swift` | New | ✅ |
-| `Sources/Hopet/App/SceneRouter.swift` | Modified | ✅ boot wires in ConfigStore, subscribes to appearance changes |
-| `Sources/Hopet/App/AppDelegate.swift` | Modified | ✅ |
-| `test/HopetTests/HopetConfigTests.swift` | New | ✅ |
-| `test/UserThemeImporterTests.swift` | Planned | ⛔ Not implemented |
+| Code | Location under `Sources/Hopet/` |
+|---|---|
+| Config value type / runtime store | `Core/HopetConfig.swift` / `Core/ConfigStore.swift` |
+| Window, root view, `PreferencesTab`, `PixelTabBar` | `Panel/PreferencesWindowController.swift`, `Panel/PreferencesView.swift` |
+| Tab shell | `Panel/PreferencesPaneScaffold.swift` |
+| Tabs | `Panel/<Name>Tab.swift`; `Panel/ThemesTab.swift` also contains the import sheet and `PixelDropSlot` |
+| Pixel base components and palette | `Theme/PixelChrome.swift` |
+| Pixel controls | `Theme/PixelControls.swift` |
+| `ThemePackage`, `FrameAnimation`, built-in theme, theme list | `Theme/ThemePackage.swift`, `Theme/DefaultTheme.swift`, `Theme/ThemeStore.swift` |
+| Import (scan, validation, rollback) / loading user themes | `Theme/UserThemeImporter.swift` / `Theme/UserThemeStore.swift` |
+| Codex pet format, state mapping, atlas decoding | `Theme/CodexPet.swift` |
+| Animation renderers | `Pet/FrameAnimationView.swift`, `Pet/GIFAnimationView.swift` |
+| Startup and reaction to config changes | `App/SceneRouter.swift` |
+
+Tests: `HopetConfigTests` and `PreferencesTabTests` in `test/HopetTests/`. There are no tests for `UserThemeImporter` yet (§8).
 
 ---
 
@@ -358,22 +295,22 @@ Passing `swift build` is only the entry bar; UI changes must be verified locally
 1. **First launch**:
    - Delete `~/.hopet/config.json` and launch the App; check that `~/.hopet/config.json` is automatically created with the defaults from §4.3.
 2. **Live appearance switching**:
-   - Cycle the picker through "Light", "Dark", "System"; observe the NSPanel background, notch bar color and pet bubble (SessionBubbleView) all flip accordingly.
+   - Cycle the picker through "Light", "Dark", "System"; observe the Preferences window and the pet bubble (SessionBubbleView) flip accordingly, while the notch bar stays black.
    - Restart and confirm the preference is restored.
 3. **Default theme animation**:
-   - Trigger a Claude Code session; observe the hopi theme's PNG frame animations playing in all 8 states. Expected to match v0.1 behavior exactly (regression baseline).
+   - Trigger a Claude Code session; observe the hopi theme's PNG frame animations playing in the states it passes through.
 4. **Import a valid custom theme**:
    - Prepare 8 test GIFs (any resolution), click Import Theme… in ThemesTab, name it "test-cat", fill all slots; click Import; a new entry appears in the list; click Apply; trigger a session and verify the GIFs render in the corresponding PetState with frame timing matching the GIF's embedded delay.
 5. **Reject uploads with missing frames**:
-   - Fill only 7 slots, confirm the Import button is disabled and red text at the bottom of the sheet lists the missing state names.
-   - Deliberately rename a `.png` to `.gif` and drop it in; confirm ImageIO validation fails, the whole import rolls back, and no directory is left behind.
+   - Fill only 7 slots, confirm the Import button is disabled and the bottom of the sheet lists the missing state name.
+   - Rename a text file to `.gif` and drop it in; click Import and confirm the error is shown in red and no directory is left behind.
 6. **Delete the current active theme**:
    - Set "test-cat" as active; click Delete; confirm active switches back to hopi.default automatically, the directory is deleted, and the pet animation switches immediately.
 7. **Listener toggle**:
-   - Uncheck Claude Code → `HookDoctor` shows not installed, and the hopet section in `~/.claude/settings.json` is removed.
-   - Re-check → reinstalled.
+   - Turn Claude off → bubbles without a pending request disappear, new events are ignored, `~/.claude/settings.json` is unchanged and the Doctor still reports the hooks as installed.
+   - Turn it on again → the next prompt, tool call or request of a running session brings its bubble back.
 8. **Persistence**:
-   - Fully modify all three settings → restart the App → all restored.
+   - Change appearance, active theme and listener → restart the App → all restored.
 9. **Fallback tolerance**:
    - Manually write invalid JSON to `~/.hopet/config.json` → the App launches without crashing, falls back to defaults and warns.
    - Manually set `appearance` to an unknown value → only the appearance resets to `system`; the active theme and listeners are kept.
@@ -381,12 +318,12 @@ Passing `swift build` is only the entry bar; UI changes must be verified locally
 10. **Pixel style consistency** (§11 acceptance):
     - Compare screenshots of the pet bubble and each Preferences tab side by side: stepped corner granularity, stroke weight, top highlight band and block shadow offset look like the same source in both light and dark themes.
     - When switching between tabs, card margins, button specs and font metrics are consistent across tabs (`PixelButtonStyle` / `PixelChrome` defaults in effect).
-    - After phase A' promotes `PixelChrome`, pet bubble screenshots are pixel-identical to before the promotion (no regression).
 
 Unit test coverage (`swift test`):
 
-- `HopetConfigTests`: encode/decode round-trip, unknown version, missing fields, invalid enum value fallback.
-- `UserThemeImporterTests`: 8-slot completeness, UTI validation, slug normalization, directory rollback (using a tmp directory).
+- `HopetConfigTests`: decoding of missing, invalid and legacy fields, unknown version, pet position round-trip.
+- `PreferencesTabTests`: the tab list.
+- `UserThemeImporter` tests are planned, not written: 8-slot completeness, type validation, slug normalization, rollback.
 
 No unit tests for the following (high cost, low benefit):
 
@@ -397,19 +334,16 @@ No unit tests for the following (high cost, low benefit):
 
 ## §9 Open Questions
 
-Recorded for the implementation phase; they do not block v0.2:
-
-- Do custom theme GIFs need resolution / file size / duration limits? v0.2 sets no limit; recorded as a watch item, and a threshold will be added if users uploading 4K long GIFs cause memory bloat.
-- Should custom theme import expose `accentOverrides` / custom `glyphs`? v0.2 does not expose them, reusing the default palette and the PetState glyph fallback.
-- Should `manifest.json` validate `schemaVersion`? v0.2 only accepts `1`; unknown versions are skipped with a warn.
-- Does the theme list need sorting (built-in first, users by createdAt)? v0.2 default order: built-in → user themes in ascending `createdAt` order.
+- Do custom theme GIFs need resolution / file size / duration limits? There is no limit today; a threshold will be added if users importing 4K long GIFs cause memory bloat.
+- Should custom theme import expose `accentOverrides` / custom `glyphs`? Not exposed today; imported themes use the default palette and the PetState glyph fallback.
+- Does the theme list need another order or sorting options? Today: built-in → user themes in ascending `createdAt` order.
 
 ---
 
 ## §10 Relationship to Existing Documents
 
-- `architecture.md`: this panel introduces no new state machine or IPC protocol, it only consumes `Theme/`, `HookKit/`, `Core/HopetPaths`. No changes to architecture needed.
-- `features.md`: "appearance preference" and "custom themes" are local capabilities of the preferences panel and do not enter the user-scenario narrative; they are not repeated in features.
+- `architecture.md`: this panel introduces no state machine or IPC protocol of its own; it only consumes `Theme/`, `HookKit/` and `Core/`.
+- `features.md` §3.6 and §3.7 describe the same panel and themes from the user's perspective; the design and the file format are described here.
 - `hooks-and-priority.md`: the listener toggle does not change hook field semantics and does not affect that document.
 
 If the panel grows into an independent subsystem in the future (with its own menus / command palette etc.), consider splitting this file into `panel-architecture.md` + `panel-themes.md`.
@@ -418,198 +352,150 @@ If the panel grows into an independent subsystem in the future (with its own men
 
 ## §11 Pixel Style Visual Consistency
 
-> **Core principle**: the Preferences panel shares one 8-bit pixel visual language with the desktop pet bubble and notch bar. The "stepped corners the user sees on the session bubble" and the "stepped corners the user sees on Preferences cards" must be pixel-identical in origin. This is the key to pulling the "management panel" back into Hopet's own context (instead of looking like System Settings).
+> **Core principle**: the Preferences panel shares one 8-bit pixel visual language with the desktop pet bubble. The "stepped corners the user sees on the session bubble" and the "stepped corners the user sees on Preferences cards" must be pixel-identical in origin. This is the key to pulling the "management panel" back into Hopet's own context (instead of looking like System Settings).
 
 ### §11.1 Design principles
 
-1. **Pixel pitch = 2pt**: all stepped geometry (corners, shadow offsets, highlight band height) aligns to 2pt as the minimum unit. Pixel feel below 2pt gets swallowed by anti-aliasing on Retina.
-2. **Hard black stroke**: all edges are stroked in solid black (light mode `Color.black.opacity(0.85)`, same value in dark mode), at least 1.5pt wide. **Never** use the system default semi-transparent gray stroke.
-3. **Block shadow**: the drop shadow is a hard-offset, zero-blur solid rectangle (not `.shadow(radius:)`). Card shells and buttons use the same block bottom edge; a pressed button moves down 2pt as a whole.
-4. **Top highlight band**: the topmost 4px of the inner layer is an opaque white band (light mode 0.45 / dark mode 0.18), reinforcing the retro UI illusion of "light from above".
-5. **Light and dark sets**: light uses a near-white cool base (RGB 0.97/0.97/0.99) + 10% accent tint; dark uses a near-black cool base (RGB 0.13/0.13/0.16) + 40% accent tint. Light and dark each keep 4:1+ text contrast.
-6. **Fonts**: primarily the system monospaced font (`.system(_, design: .monospaced)`), weight bold / semibold; titles and button text must be monospaced. Long explanatory text may use the default SF Pro. **No third-party bitmap fonts**: the `Package.swift` dependency allowlist stays empty (AGENTS.md §3).
-7. **Anti-aliasing**: all decorative images (theme preview first frame, state-color dots etc.) render with interpolation disabled (`.interpolation(.none)`, `.antialiased(false)`) to keep hard pixel edges.
-8. **Transitions**: interaction transitions use very short linear animations like `.linear(duration: 0.05)`, avoiding the "modern feel" of easing.
+The exact values are in `PixelPalette`, `PixelChrome` and `PixelButtonStyle`. These rules apply to the Preferences panel; the bubbles share the card shell and the buttons.
+
+1. **Pixel pitch = 2pt** (`PixelPalette.pixel`): the stepped corners, the card shadow and the highlight band align to it. Pixel feel below 2pt gets swallowed by anti-aliasing on Retina.
+2. **Hard black stroke**: edges are stroked in near-solid black (`PixelPalette.stroke`, same in light and dark mode); the tab bar's frame uses `chromeBlue`. **Never** use the system default semi-transparent gray stroke.
+3. **Block shadow**: the drop shadow is a hard-offset, zero-blur solid shape (not `.shadow(radius:)`). Buttons have a block bottom edge and move down onto it when pressed.
+4. **Top highlight band**: the topmost 4pt of a card's inner layer is a lighter band, reinforcing the retro UI illusion of "light from above".
+5. **Light and dark sets**: light uses a near-white cool base with a slight accent tint; dark uses a near-black cool base with a stronger one. Text should keep at least 4:1 contrast in both.
+6. **Fonts**: the system monospaced font (`.system(size:, design: .monospaced)`), see §11.4. The bubbles and notch cards use the regular system font for most text. **No third-party bitmap fonts**: the `Package.swift` dependency list stays empty (AGENTS.md §3).
+7. **Images**: theme animations render with interpolation and anti-aliasing disabled to keep hard pixel edges.
+8. **Transitions**: press feedback is short. Buttons and slots hold the pressed look briefly, because an action that opens a dialog would otherwise swallow it.
 
 ### §11.2 Visual asset inventory
 
 #### §11.2.1 Existing components (promoted)
 
-Currently defined as `private` inside `Sources/Hopet/Pet/SessionBubbleView.swift`; this change promotes them to `Sources/Hopet/Theme/PixelChrome.swift` with visibility changed to `internal`, i.e. usable by any view in the module:
-
-| Component | Type | Location before promotion | Location after promotion |
-|---|---|---|---|
-| `PixelChrome` | `ViewModifier` | `SessionBubbleView.swift:609` | `Theme/PixelChrome.swift` |
-| `PixelRoundedRectangle` | `Shape` | `SessionBubbleView.swift:667` | `Theme/PixelChrome.swift` |
-| `PixelButtonStyle` | `ButtonStyle` | `SessionBubbleView.swift:718` | `Theme/PixelChrome.swift` |
-
-Hard constraints for the promotion:
-
-- **Pixel-level zero regression**: after `SessionBubbleView` switches to the promoted components, the pet bubble must look pixel-identical (screenshot diff passes). This is the acceptance bar for phase A'.
-- **No change to the public API shape**: the `PixelChrome(cornerRadius:accent:strokeWidth:strokeColor:)` call shape stays the same; only the access level and file location change.
-- **Keep existing comments**: the visual-language header comments of `PixelChrome` / `PixelRoundedRectangle` are moved whole, not rewritten.
-
-#### §11.2.2 New components (panel-only)
+`Sources/Hopet/Theme/PixelChrome.swift`, shared by the bubbles and the panel so both look the same:
 
 | Component | Type | Purpose |
 |---|---|---|
-| `PixelGridBackground` | `View` | Preferences root background: light blue base, pink band at the bottom, 24pt white grid lines, close to the window paper background in the reference image. |
-| `PixelCard` | `View` | Convenience shell around `PixelChrome`: card background + default padding (12pt), optionally with a lightweight section caption. All tab content is wrapped in it. |
-| `PixelToggle` | `View` | Pixel square switch replacing SwiftUI `Toggle`. Two-state visuals: off = gray hollow square + black stroke; on = accent-tinted solid square + black stroke. Used by the `Overview` / `Hooks` / `Behavior` tabs. |
-| `PixelSegmentedControl<Value: Hashable>` | `View` | Pixel segmented control replacing SwiftUI `Picker(.segmented)`. Used by AppearanceTab. Each segment is a `PixelButtonStyle.secondary`; the selected segment switches to the `prominent` style. |
-| `PixelTabBar` + `PixelTabButtonStyle` | `View` + `ButtonStyle` | Custom-drawn top tab bar replacing the system segmented control of SwiftUI `TabView`. All tabs in a row; the selected state switches to prominent. `PixelTabButtonStyle` is a compact variant of `PixelButtonStyle` (padding 10/5, 11pt font), so all tabs fit in a row at the 760pt minimum width without crowding. |
-| `PixelDropSlot` | `View` | File drag / choose slot replacing the default dashed box. Empty slot = stepped dashed border + centered monospaced text; filled = first-frame thumbnail + file name + state-color dot. The import sheet (§5.3) uses 8 of them. |
-| `PixelScrollThumb` | `View` | Pixel scroll bar thumb. Already implemented for the bubble list in the `feat(pet): scroll bubble list with pixel scroll thumb` commit; this change also promotes it to `Theme/PixelChrome.swift` for reuse in long Preferences lists (ThemesTab with many themes). |
+| `PixelChrome` | `ViewModifier` | Card shell: stepped corners, stroke, base fill + accent tint, highlight band, block shadow |
+| `PixelRoundedRectangle` | `Shape` | The stepped rounded rectangle |
+| `PixelButtonStyle` | `ButtonStyle` | Buttons, prominent or secondary; `compact: true` is the smaller variant of the tab bar. Also used by the notch permission card |
 
-> Naming convention: all components use the `Pixel` prefix; low-level shapes / palette go in `Sources/Hopet/Theme/PixelChrome.swift`, composite controls go in `Sources/Hopet/Theme/PixelControls.swift`.
+A change here changes the pet bubbles too: compare bubble screenshots before and after.
+
+#### §11.2.2 New components (panel-only)
+
+| Component | Location | Purpose |
+|---|---|---|
+| `PixelGridBackground` | `Theme/PixelChrome.swift` | Window background: light blue base, pink band at the bottom, white grid lines; a dark variant in dark mode |
+| `PixelCard` | `Theme/PixelControls.swift` | `PixelChrome` + default padding, optionally with a lightweight section caption. All tab content is wrapped in it |
+| `PixelToggle`, `PixelToggleRow` | `Theme/PixelControls.swift` | Pixel square switch replacing SwiftUI `Toggle`, alone (Hooks) or with a label (Overview, Behavior) |
+| `PixelSegmentedControl` | `Theme/PixelControls.swift` | Replaces SwiftUI `Picker(.segmented)`; the selected segment is a prominent button. Used by AppearanceTab |
+| `PixelTabBar` | `Panel/PreferencesView.swift` | Top tab bar made of compact `PixelButtonStyle` buttons; the selected one is prominent. All tabs fit in a row at the minimum window width |
+| `PixelDropSlot` | `Panel/ThemesTab.swift` (private) | File drop / choose slot of the import sheet (§5.3.A) |
+
+`PixelScrollThumb` is not a panel component: it is private to `Pet/PetStageView.swift` and marks overflow in the bubble list. The panel uses system scroll bars.
+
+> Naming convention: all components use the `Pixel` prefix. Shared low-level shapes / palette go in `Theme/PixelChrome.swift`, shared controls in `Theme/PixelControls.swift`; a component with a single user stays private next to it.
 
 #### §11.2.3 Components that are not pixelated
 
 To avoid breaking system-level behavior such as keyboard / VoiceOver / double-click editing, the following components **keep the system look**:
 
 - Window red/yellow/green buttons: keep the system look. Only the titlebar is made transparent (`titlebarAppearsTransparent = true`, `titleVisibility = .hidden`), letting the pixel background extend from top to bottom with the buttons floating over the pixel base.
-- `NSAlert` confirmation (delete theme): keep the system dialog, not custom-drawn.
+- Delete confirmation (SwiftUI `.alert`): system dialog, not custom-drawn.
 - File selection `NSOpenPanel`: system dialog.
-- Context menus / right-click menus / `Picker(.menu)` dropdown popovers: popup content keeps the system look.
+- Popovers and menus: the `?` button in ThemesTab and its popover use the system look. The panel has no context menus or dropdowns.
+- Scroll bars.
 
-> **Historical decision revision**: an early version (§11.2.3 v0) also listed the native macOS `TabView` top segmented control as "not pixelated". After implementation, user feedback was that the system segments "broke the spell" on the pixel background, so `TabView` was replaced with the custom-drawn `PixelTabBar` (§11.2.2), keeping only truly "non-pixelatable" OS chrome such as the window red/yellow/green buttons.
+> An early version kept the native `TabView` segments. User feedback was that they "broke the spell" on the pixel background, so the tab bar is now custom-drawn (`PixelTabBar`), keeping only OS chrome that cannot be pixelated.
 
-This boundary is written into the §11.7 checklist to avoid confusion during implementation.
+This boundary is part of the §11.7 checklist.
 
 ### §11.3 Color tokens
 
-The promoted `Theme/PixelChrome.swift` exposes the following tokens (`internal` static), referenced uniformly by all panel controls:
+`PixelPalette` in `Sources/Hopet/Theme/PixelChrome.swift` owns all colors and ratios; do not copy values here.
 
-```swift
-enum PixelPalette {
-    // Pixel primary colors matching the reference image: blue stroke + pink / yellow / cyan / green accents.
-    static let chromeBlue = Color(red: 0.04, green: 0.42, blue: 0.86)
-    static let candyPink = Color(red: 0.98, green: 0.50, blue: 0.78)
-    static let lemon = Color(red: 0.99, green: 0.93, blue: 0.38)
-    static let mint = Color(red: 0.66, green: 0.92, blue: 0.48)
-    static let sky = Color(red: 0.56, green: 0.92, blue: 0.98)
-    static let cream = Color(red: 1.00, green: 1.00, blue: 0.94)
+- **Shared with the bubbles** (through `PixelChrome` and `PixelButtonStyle`): `base`, `accentTint`, `topHighlight`, `stroke`, `shadow`, `buttonInk`. Changing one of these changes the bubbles.
+- **Panel only**: the accents `chromeBlue`, `candyPink`, `lemon`, `mint`, `sky`, `cream`, the background colors `panelBase`, `panelLowerBand`, `gridLine`, and the title color `ink`. They give the panel its retro pink-and-blue look and are not part of the theme package data model.
 
-    // Base color (baseFill)
-    static func base(_ scheme: ColorScheme) -> Color {
-        scheme == .dark
-            ? Color(red: 0.13, green: 0.13, blue: 0.16)
-            : Color(red: 0.97, green: 0.97, blue: 0.99)
-    }
-
-    // Preferences panel light blue / pink pixel grid background
-    static func panelBase(_ scheme: ColorScheme) -> Color { ... }
-    static func panelLowerBand(_ scheme: ColorScheme) -> Color { ... }
-    static func gridLine(_ scheme: ColorScheme) -> Color { ... }
-    static func ink(_ scheme: ColorScheme) -> Color { ... }
-    static func mutedInk(_ scheme: ColorScheme) -> Color { ... }
-
-    // Accent tint ratio
-    static func accentTint(_ scheme: ColorScheme) -> Double {
-        scheme == .dark ? 0.40 : 0.10
-    }
-
-    // Top highlight band opacity
-    static func topHighlight(_ scheme: ColorScheme) -> Double {
-        scheme == .dark ? 0.18 : 0.45
-    }
-
-    // Stroke color (light / dark share the same hard black)
-    static let stroke = Color.black.opacity(0.85)
-
-    // Block shadow color
-    static let shadow = Color.black.opacity(0.22)
-
-    // Pixel pitch
-    static let pixel: CGFloat = 2
-}
-```
-
-`base` / `accentTint` / `topHighlight` / `stroke` / `shadow` are still taken from the current `PixelChrome` implementation, guaranteeing zero regression for the pet bubble after promotion. `chromeBlue` / `candyPink` / `lemon` / `mint` / `sky` / `cream` are exclusive to the Preferences panel, matching the reference image's retro pink-and-blue window language, and do not enter the IPC / theme package data model.
-
-Implementation path for appearance switching (§6.4): `@Environment(\.colorScheme)` changes → `PixelPalette.base(scheme)` / `panelBase(scheme)` etc. return different values → all views using the components redraw automatically. No central broadcast needed.
+Colors that depend on the appearance are functions of `ColorScheme`. When the appearance changes (§6.4), `@Environment(\.colorScheme)` changes and the views redraw with the new values; no central broadcast is needed.
 
 ### §11.4 Font and typography rules
 
+All sizes are `.system(size:, design: .monospaced)`:
+
 | Use | Font | Notes |
 |---|---|---|
-| Title (H1 inside a tab, e.g. "Installed Themes") | `.system(size: 14, weight: .bold, design: .monospaced)` | Uses `PixelPalette.ink(scheme)`; white in dark mode |
-| Card subtitle (theme name) | `.system(size: 13, weight: .semibold, design: .monospaced)` | Matches the bubble leader main title |
-| Metadata (id / version / description) | `.system(size: 11, design: .monospaced)`, `foregroundStyle(.secondary)` | Same as current `ThemesTab.swift` |
-| Long explanatory text (Hooks Doctor output / errors / hints) | `.system(size: 11, design: .monospaced)` | Monospaced display of paths / error stacks |
-| Button text | Built into `PixelButtonStyle`: `.system(size: 12, weight: .bold, design: .monospaced)` | Non-prominent uses `PixelPalette.ink(scheme)`, white in dark mode; reuses the permission bubble button style |
-| Picker / Toggle labels | `.system(size: 12, weight: .semibold, design: .monospaced)` | |
+| Tab title (e.g. "PET THEMES") | 14, bold, uppercase | `PixelPalette.ink`; set by `PreferencesPaneScaffold` |
+| Card caption (e.g. theme name) | 11, bold, usually uppercase | `PixelPalette.ink`; set by `PixelCard` |
+| Metadata, explanations, Doctor output, errors | 11 | `.secondary`, or red for errors |
+| Small print (theme id, slot file names, scan warnings) | 10 | |
+| Button text | 12, bold (compact: 11) | Set by `PixelButtonStyle`: white when prominent, otherwise `PixelPalette.buttonInk` (dark gray, white in dark mode) |
+| Toggle labels | 12 | |
 
 **Forbidden**:
 
 - Do not use SwiftUI semantic fonts such as `.title` / `.headline` / `.body` (they jump to SF Pro).
 - Do not use italic / decorative weights.
-- Do not introduce third-party bitmap fonts (dependency allowlist constraint).
-
-Line spacing: SwiftUI default + 1pt (`lineSpacing(1)`); paragraph spacing uses integer multiples of the 12pt pixel grid.
+- Do not introduce third-party bitmap fonts (AGENTS.md §3).
 
 ### §11.5 In-tab layout rules
 
 Each tab's root `body` uses a shared shell, so no tab decides padding on a whim:
 
 ```swift
-PreferencesPaneScaffold(title: "Installed Themes") {
+PreferencesPaneScaffold("Pet Themes") {
     // tab content
 }
 ```
 
-Responsibilities of `PreferencesPaneScaffold` (new in `Sources/Hopet/Panel/PreferencesPaneScaffold.swift`):
+Responsibilities of `PreferencesPaneScaffold`:
 
-- 14pt monospaced bold title at the top.
-- 12pt padding around the content area, full width.
-- Long content is automatically wrapped in `ScrollView` + `PixelScrollThumb`.
+- Title at the top (§11.4).
+- Common padding and spacing for the content area, full width.
+- The content is wrapped in a `ScrollView`.
 - The root window base is drawn by `PixelGridBackground` as a light blue / pink grid; the Scaffold itself stays transparent so the area outside the cards doesn't revert to a System Settings look.
 
-Every card / list item inside a tab is wrapped in `PixelCard`. The `PixelCard` title is only a lightweight section caption (small color block + monospaced text); do not give child cards fake window title bars, close buttons or three control dots. The reference image is only borrowed for its pink-and-blue pixel texture, not to replicate window chrome. Preferences no longer renders a fixed "HOPET PREFS" header at the top; the only fixed first-level navigation inside the window is `PixelTabBar`. Bare `RoundedRectangle.fill(Color.gray.opacity(0.05))`, as in existing code, is forbidden.
+Every card / list item inside a tab is wrapped in `PixelCard`. The `PixelCard` title is only a lightweight section caption (small color block + monospaced text); do not give child cards fake window title bars, close buttons or three control dots. The reference image is only borrowed for its pink-and-blue pixel texture, not to replicate window chrome. `PixelTabBar` is the only fixed navigation inside the window. Do not use bare `RoundedRectangle.fill(...)` as a card background.
 
 ### §11.6 Per-tab pixel mapping
 
-Every tab starts with `PreferencesPaneScaffold("<Title>") { ... }`; the content area is always composed of several `PixelCard`s, buttons are always `PixelButtonStyle`, switches always `PixelToggle`, segmented controls always `PixelSegmentedControl`, and fonts always monospaced (per the §11.4 table).
+Every tab starts with `PreferencesPaneScaffold("<Title>") { ... }` and is composed of `PixelCard`s, with the buttons, switches and segmented controls of §11.2.
 
 | Tab | Main components | Notes |
 |---|---|---|
-| OverviewTab | Top `PixelPetCard` (global pet: state glyph + active session count + Locate button) + `PixelDisplayCard` (`Show notch bar` / `Show pet`) + a session list wrapped in a `PixelCard` below | `Show notch bar` writes `UserDefaults notch.enabled`; `Show pet` writes `UserDefaults pet.visible`; each session list row: state-color dot + tool name + title + badgeLabel + elapsed time + `×` delete button (`PixelButtonStyle.gray`) |
-| ThemesTab | `PixelButtonStyle.prominent` "Import Theme…" + `PixelCard` ×N (one per theme: 56×56 preview first frame + name + description + Apply / Delete buttons) | The theme preview first frame is rendered with `FrameAnimationView` overlaid with a `PixelChrome` border, anti-aliasing off; user themes show a `[user]` badge |
-| AppearanceTab | `PixelCard` wrapping a three-way `PixelSegmentedControl` | Option text "Light / Dark / System"; a monospaced 11pt line below explains what is currently in effect |
-| HooksTab | `PixelCard`s rendered by looping over `AITool.recognized` (one per tool: tool name + Listening on/off + `PixelToggle`, a soft-mute switch); a bottom `PixelCard` wraps the Doctor "Run" button + a monospaced ScrollView | Hooks are written to disk unconditionally at launch; when the toggle is off, EventRouter silently drops events, and SceneRouter immediately sweeps that tool's bubbles with no pending decision (sessions holding a permission/askUser are kept until the next decision is settled, then cleared) |
-| BehaviorTab | A single Notch `PixelCard` with two `PixelToggle`s | `Show notch bar` is the master switch for the notch bar; `Show top bar on non-notch displays` only controls the fallback top bar on screens without a physical notch |
-| AboutTab | Centered `PixelCard`: project title + version + one-line description + feedback Link | |
-| Import sheet | Top `PixelCard` (theme name TextField) + a grid of 8 `PixelDropSlot`s (2 columns × 4 rows) + Cancel / Import buttons at the bottom | Missing-frame hint uses red (equivalent to `PetState.errorInterrupted.accentColor`) monospaced 11pt text |
+| OverviewTab | `PixelPetCard` (state glyph + session count + Locate) next to `PixelDisplayCard` (`Show notch bar` / `Show pet`), a `PixelCard` with the session list below | The toggles write the `UserDefaults` keys of §4.3. Each session row: state-color dot + tool name + title + `badgeLabel` + elapsed time + gray `×` button |
+| ThemesTab | Prominent "Import Theme…" button + `?` help popover, then one `PixelCard` per theme (56×56 preview, version, `[user]` badge, description, id, Apply / Delete) | The preview plays the theme's `idle` animation in a `PixelChrome` frame |
+| AppearanceTab | `PixelCard` with a three-way `PixelSegmentedControl` | A line below explains what is currently in effect |
+| HooksTab | One `PixelCard` per entry of `AITool.recognized` (currently only Claude) with `PixelToggle`; "HOOKS NOT INSTALLED" card if the last install was refused; Hook Doctor card with "Run" and its output | The toggle is a soft mute: hooks are written at launch regardless. When it is off, `EventRouter` drops events, and `SceneRouter` removes the tool's bubbles that have no pending decision; a session holding one is removed once it is settled |
+| BehaviorTab | A single Notch `PixelCard` with two `PixelToggleRow`s | `Show notch bar` is the master switch; `Show top bar on non-notch displays` only controls the fallback top bar on screens without a physical notch |
+| AboutTab | Centered `PixelCard`: project title + version + one-line description + feedback link | |
+| Import sheet | `PixelCard` with the theme name field, "Choose Folder / Zip…", a 2-column grid of 8 `PixelDropSlot`s or the Codex pet summary, status line, Cancel / Import | Errors are red, scan warnings have an orange heading, missing states are listed in the secondary color |
 
 ### §11.7 Pixelation checklist (shared by implementation and review)
 
-Before committing, tick off each modified / new view:
+For each modified / new view in the Preferences panel, except the system-look components of §11.2.3:
 
-- [ ] Apart from `PixelButtonStyle` / `PixelTabButtonStyle`, which use `RoundedRectangle` to preserve the permission bubble button look, all other rounded rectangles use `PixelRoundedRectangle` or `PixelChrome`.
-- [ ] All buttons use `.buttonStyle(PixelButtonStyle(...))`; **no** default / `.borderedProminent` / `.bordered`.
-- [ ] All borders are hard black (`PixelPalette.stroke`); **no** strokes with `.opacity(< 0.85)`.
+- [ ] Rounded rectangles use `PixelRoundedRectangle` or `PixelChrome`; only `PixelButtonStyle` draws a plain `RoundedRectangle`.
+- [ ] Buttons use `PixelButtonStyle`, or a dedicated pixel style such as that of `PixelDropSlot`; **no** default / `.borderedProminent` / `.bordered`.
+- [ ] Borders use `PixelPalette.stroke` (the tab bar frame: `chromeBlue`).
 - [ ] All shadows are blocks (`offset` + `fill`); **no** `.shadow(radius:)`.
 - [ ] All text uses monospaced (per the §11.4 table); **no** semantic fonts like `.headline` / `.title`.
 - [ ] All images use `.interpolation(.none).antialiased(false)`.
 - [ ] Both light and dark modes have been switched and verified locally (§8 step 2 + step 10).
 - [ ] Non-pixelated components (§11.2.3) keep the system look and are not wrongly wrapped in `PixelChrome`.
 
-**Review gate**: PRs that fail this checklist are not merged; visual differences are attributed via commit screenshot comparison.
-
 ### §11.8 Risks and rollback
 
-- **Risk 1**: the pet bubble shows a pixel-level regression after promoting `PixelChrome`.
-  - Mitigation: phase A' is committed separately in its own PR, with bubble screenshots before and after (idle / askUser / permissionPrompt states); merged only when the diff passes.
+- **Risk 1**: a change to the shared components (§11.2.1) causes a visual regression in the pet bubbles.
+  - Mitigation: compare bubble screenshots before and after (default / askUser / permission cards).
 - **Risk 2**: custom components (such as `PixelToggle`) degrade in keyboard accessibility / VoiceOver behavior.
-  - Mitigation: all custom-drawn switches explicitly set toggle accessibility traits / value and keep the button click area; do not just draw static graphics.
+  - Mitigation: custom-drawn switches explicitly set toggle accessibility traits / value and stay real buttons; do not just draw static graphics.
 - **Risk 3**: insufficient text contrast in dark mode.
-  - Mitigation: when accepting each new component, use macOS Accessibility → Color Filters → Increase Contrast / Invert and check visually that nothing is muddy.
-- **Rollback**: §11 is the visual spec of the panel as an independent subsystem, with no coupling to data / the hook protocol. If the style needs to be reverted wholesale, only revert the `Theme/PixelChrome.swift` promotion + switch the panel tabs back to the original SwiftUI default controls. The Theme / Hook / Config data layers are unaffected.
+  - Mitigation: check new components with macOS Accessibility → Display → Increase Contrast and Color Filters.
+- **Rollback**: §11 only concerns the look of the panel. Replacing the pixel components with SwiftUI default controls does not affect the Theme / Hook / Config data layers.
 
 ---
 
 ## §12 Open Style Questions Unrelated to §11 (v0.3+)
 
-- Should `TabView` be replaced with custom-drawn pixel segments? v0.2 does not replace it (§11.2.3); if the panel's tab count stabilizes below 6 in the future, full pixelation can be considered.
 - Should "theme packages ship their own chrome colors", letting user themes override `PixelPalette` in addition to replacing the seal animations? A v0.3 topic, requiring a manifest schema upgrade.
-- Should the status bar `🦭` emoji be replaced with a pixel icon? A v0.3 topic, depending on `NSImage` template color support for hard-edged pixel rendering.
