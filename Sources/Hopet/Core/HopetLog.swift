@@ -3,7 +3,8 @@ import os
 
 public enum LogLevel: String { case debug, info, warn, error }
 
-/// Minimal logging: osLog + optional write to ~/.hopet/logs/hopet.log.
+/// Minimal logging: leveled messages to os.Logger, `trace` lines to stderr. Nothing is written to a file.
+/// What may be logged: architecture.md §10.3.2.
 public enum HopetLog {
     private static let logger = Logger(subsystem: "com.hopet.app", category: "core")
     public static var level: LogLevel = .info

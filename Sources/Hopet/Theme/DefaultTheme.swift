@@ -23,8 +23,8 @@ public enum DefaultTheme {
     )
 
     private static func hopiAnimations() -> [PetState: FrameAnimation] {
-        // Directory names match PetState.rawValue exactly (the same kebab-case slugs as the animation
-        // keys in a user theme's manifest.json); the dictionary only maps PetState -> directory.
+        // Directory names match PetState.rawValue exactly (the same kebab-case slugs as the GIF
+        // file names in a user theme); the dictionary only maps PetState -> directory.
         // seal-responding frames are already scaled by 0.82 and centered at the sprite stage (see
         // the --scale usage in scripts/build-pet-animation.py); the render layer does no second scaling.
         let suffix: [PetState: String] = [

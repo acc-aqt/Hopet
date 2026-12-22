@@ -15,7 +15,7 @@ public enum EventKind: String, Codable, Sendable {
     case error           = "error"
 }
 
-/// One-way payload from hopet-emit → hopetd.sock. schema = 1.
+/// Request frame from hopet-emit → hopetd.sock. schema = 1.
 /// `requestId` only appears on events that need the server to write back a decision (v0.1: permission_ask).
 public struct StateEvent: Codable, Sendable {
     public let schema: Int
@@ -30,7 +30,7 @@ public struct StateEvent: Codable, Sendable {
     public let payload: [String: AnyCodable]?
     public let requestId: String?
     /// Detected on the hopet-emit side from signals in the hook payload such as agent_id / subagent_id / parent_session_id.
-    /// Hopet skips the registry on receipt; no bubble is created or shown.
+    /// EventRouter drops such state events and reroutes synchronous requests to the main session (architecture.md §7.4).
     public let isSubagent: Bool?
 
     public init(
