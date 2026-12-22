@@ -67,6 +67,8 @@ StopFailure → stop_failure
 > Note 1: Earlier versions also registered `Notification --require notification_type=permission_prompt` as a compatibility fallback for `PermissionRequest`; in practice it fired concurrently with `PermissionRequest`, delivering the same permission request twice, so it was removed entirely.
 >
 > Note 2: the two failure hooks use distinct events because they mean different things. `PostToolUseFailure` → `error` includes non-zero exits from commands like `grep`/`head` and fires far too often; switching the seal to `error-interrupted` every time would make users think the session had failed, so `error` only triggers `cancelPending` (clearing any pending permission/answer bubble) and leaves the `PetState` unchanged. `StopFailure` → `stop_failure` means the turn really is over: it also clears pending bubbles and moves the session to `errorInterrupted` until the next `user_prompt` or `session_start`.
+>
+> Note 3: hooks written by an older Hopet are replaced at launch: `HookInstaller.isUpToDate` compares the installed commands with `claudeHooks(emitPath:)`, so routing changes reach existing installations.
 
 ### 1.2 Codex CLI (removed)
 

@@ -62,6 +62,25 @@ final class HookInstallerTests: XCTestCase {
                        ["\(emitPath) --tool claude-code --event error"])
     }
 
+    func testHooksFromAnOlderVersionAreInstalledButOutdated() throws {
+        XCTAssertFalse(installer.isUpToDate(.claudeCode))
+
+        try writeSettings("""
+        {"hooks": {"StopFailure": [
+            {"hooks": [{"type": "command", "command": "say failed"}]},
+            {"hooks": [{"type": "command", "command": "\(emitPath) --tool claude-code --event error"}]}
+        ]}}
+        """)
+        XCTAssertTrue(installer.isInstalled(.claudeCode))
+        XCTAssertFalse(installer.isUpToDate(.claudeCode))
+
+        try installer.install(.claudeCode)
+
+        XCTAssertTrue(installer.isUpToDate(.claudeCode))
+        XCTAssertEqual(try hookCommands(in: readSettings(), key: "StopFailure"),
+                       ["say failed", "\(emitPath) --tool claude-code --event stop_failure"])
+    }
+
     func testInstallRefusesInvalidJSONAndLeavesFileUntouched() throws {
         let original = "{\"hooks\": {\"Stop\": [ // half-edited\n"
         try writeSettings(original)

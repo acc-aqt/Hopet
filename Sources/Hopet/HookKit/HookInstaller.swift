@@ -46,6 +46,22 @@ public final class HookInstaller {
         }
     }
 
+    /// Whether the settings file holds exactly the commands this version registers.
+    /// False for hooks written by an older Hopet, which must be reinstalled to pick up routing changes.
+    public func isUpToDate(_ tool: AITool) -> Bool {
+        switch tool {
+        case .claudeCode:
+            guard let json = try? readClaudeSettings(),
+                  let hooks = json["hooks"] as? [String: Any] else { return false }
+            return HookScriptTemplates.claudeHooks(emitPath: emitPath).allSatisfy { key, expected in
+                let installed = (hooks[key] as? [Any] ?? []).filter(isHopetEntry)
+                return commands(in: installed) == commands(in: expected)
+            }
+        case .custom:
+            return false
+        }
+    }
+
     @discardableResult
     public func install(_ tool: AITool) throws -> URL {
         do {
@@ -162,6 +178,13 @@ public final class HookInstaller {
             guard let one = item as? [String: Any],
                   let cmd = one["command"] as? String else { return false }
             return cmd.contains(HookScriptTemplates.hopetMarker)
+        }
+    }
+
+    private func commands(in entries: [Any]) -> [String] {
+        entries.flatMap { entry in
+            let inner = (entry as? [String: Any])?["hooks"] as? [[String: Any]] ?? []
+            return inner.compactMap { $0["command"] as? String }
         }
     }
 
