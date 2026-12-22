@@ -7,7 +7,6 @@ public enum EventKind: String, Codable, Sendable {
     case userPrompt      = "user_prompt"
     case preToolUse      = "pre_tool_use"
     case postToolUse     = "post_tool_use"
-    case thinkingStart   = "thinking_start"
     case permissionAsk   = "permission_ask"
     case askUser         = "ask_user"
     case askUserResolved = "ask_user_resolved"

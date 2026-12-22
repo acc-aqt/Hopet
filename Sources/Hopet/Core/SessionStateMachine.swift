@@ -13,10 +13,6 @@ public enum SessionStateMachine {
         case (_, .userPrompt):
             return .responding
 
-        // thinking_start: only responding escalates to thinking
-        case (.responding, .thinkingStart):
-            return .thinking
-
         // pre_tool_use: responding / thinking → toolUse
         case (.responding, .preToolUse), (.thinking, .preToolUse), (.idle, .preToolUse):
             return .toolUse

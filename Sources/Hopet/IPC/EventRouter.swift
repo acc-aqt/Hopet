@@ -242,13 +242,13 @@ public final class EventRouter {
 
     private func handleStateEvent(_ event: StateEvent) {
         // If the session doesn't exist (started externally + SessionStart skipped), create it on demand.
-        // Only "start of flow" events (user_prompt / pre_tool_use / permission_ask / ask_user / thinking_start)
+        // Only "start of flow" events (user_prompt / pre_tool_use / permission_ask / ask_user)
         // may cold-create a session; others (stop / error / post_tool_use / ask_user_resolved / session_end)
         // without a preceding pair are most likely late frames / manual emits / pollution - creating a session from nothing and immediately
         // going .completed/.idle would just show the user a baffling "zombie bubble". Such events are silently dropped when the session doesn't exist.
         if registry.session(event.sessionId) == nil {
             switch event.event {
-            case .sessionStart, .userPrompt, .preToolUse, .permissionAsk, .askUser, .thinkingStart:
+            case .sessionStart, .userPrompt, .preToolUse, .permissionAsk, .askUser:
                 break
             default:
                 HopetLog.trace("skip",

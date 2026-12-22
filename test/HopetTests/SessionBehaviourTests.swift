@@ -62,18 +62,25 @@ final class SessionBehaviourTests: XCTestCase {
         return registry.pet
     }
 
-    /// Every state a session can reach through hook events today, and the events that reach it.
+    /// The hook events that reach each state. `.thinking` additionally needs `ThinkingTimer`'s escalation, see `reach(_:)`.
     private static let eventsToReach: [PetState: [EventKind]] = [
         .idle: [.sessionStart],
         .responding: [.sessionStart, .userPrompt],
-        .thinking: [.sessionStart, .userPrompt, .thinkingStart],
+        .thinking: [.sessionStart, .userPrompt],
         .toolUse: [.sessionStart, .userPrompt, .preToolUse],
         .permissionPrompt: [.sessionStart, .userPrompt, .permissionAsk],
         .askUser: [.sessionStart, .userPrompt, .askUser],
         .completed: [.sessionStart, .userPrompt, .stop],
     ]
 
-    /// Asserts that `event` moves each of `movers` to `target` and leaves every other reachable state unchanged.
+    private func reach(_ target: PetState) {
+        Self.eventsToReach[target]?.forEach { send($0) }
+        if target == .thinking {
+            registry.transition(sessionId: "s1", to: .thinking, at: clock)
+        }
+    }
+
+    /// Asserts that `event` moves each of `movers` to `target` and leaves every other state unchanged.
     private func assertTransitions(
         on event: EventKind,
         from movers: Set<PetState>,
@@ -81,9 +88,9 @@ final class SessionBehaviourTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        for (start, events) in Self.eventsToReach {
+        for start in Self.eventsToReach.keys {
             resetSessionGraph()
-            events.forEach { send($0) }
+            reach(start)
             XCTAssertEqual(state(), start, "could not reach \(start)", file: file, line: line)
             send(event)
             let expected = movers.contains(start) ? target : start
@@ -98,19 +105,27 @@ final class SessionBehaviourTests: XCTestCase {
         XCTAssertEqual(state(), .idle)
     }
 
-    func testSessionStartResetsAnExistingSessionToIdle() {
-        send(.sessionStart)
-        send(.userPrompt)
-        send(.sessionStart)
-        XCTAssertEqual(state(), .idle)
+    func testSessionStartResetsAnyStateToIdle() {
+        assertTransitions(on: .sessionStart, from: Set(Self.eventsToReach.keys), to: .idle)
     }
 
     func testUserPromptEntersRespondingFromAnyState() {
         assertTransitions(on: .userPrompt, from: Set(Self.eventsToReach.keys), to: .responding)
     }
 
-    func testThinkingStartOnlyEscalatesResponding() {
-        assertTransitions(on: .thinkingStart, from: [.responding], to: .thinking)
+    func testThinkingTimerEscalatesOnlyLongRunningResponding() {
+        send(.userPrompt, "long", at: Date(timeIntervalSinceNow: -8))
+        send(.userPrompt, "fresh", at: Date())
+        send(.preToolUse, "tool", at: Date(timeIntervalSinceNow: -8))
+
+        let timer = ThinkingTimer(registry: registry)
+        timer.start()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.7))
+        timer.stop()
+
+        XCTAssertEqual(state("long"), .thinking)
+        XCTAssertEqual(state("fresh"), .responding)
+        XCTAssertEqual(state("tool"), .toolUse)
     }
 
     func testPreToolUseEntersToolUseFromRespondingThinkingAndIdle() {
@@ -175,7 +190,6 @@ final class SessionBehaviourTests: XCTestCase {
             (.preToolUse, .toolUse),
             (.permissionAsk, .permissionPrompt),
             (.askUser, .askUser),
-            (.thinkingStart, .idle),
         ]
         for (kind, expected) in cases {
             let sid = "cold-\(kind.rawValue)"

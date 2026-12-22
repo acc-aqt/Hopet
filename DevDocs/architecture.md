@@ -358,7 +358,6 @@ public enum EventKind: String, Codable, Sendable {
     case userPrompt      = "user_prompt"
     case preToolUse      = "pre_tool_use"
     case postToolUse     = "post_tool_use"
-    case thinkingStart   = "thinking_start"     // injected by ThinkingTimer, not from a hook
     case permissionAsk   = "permission_ask"     // PermissionRequest hook (not AskUserQuestion)
     case askUser         = "ask_user"           // AskUserQuestion: PreToolUse path (fire-and-forget display) / PermissionRequest path (synchronous answers with requestId)
     case askUserResolved = "ask_user_resolved"  // PostToolUse + tool_name=AskUserQuestion
@@ -477,7 +476,7 @@ stateDiagram-v2
     idle --> permissionPrompt: permission_ask
     idle --> askUser: ask_user
     idle --> toolUse: pre_tool_use
-    responding --> thinking: thinking_start
+    responding --> thinking: 8s in responding
     thinking --> responding: post_tool_use
     responding --> toolUse: pre_tool_use
     thinking --> toolUse: pre_tool_use
@@ -508,7 +507,7 @@ stateDiagram-v2
 | *(any)* | `session_start` | idle | Claude `SessionStart` hook; registers the Session and creates its bubble |
 | *(any)* | `session_end` | *(removed)* | Claude `SessionEnd` hook; removes the Session from the Registry, retires the bubble, triggers pet aggregation recomputation |
 | idle / errorInterrupted / askUser | `user_prompt` | responding | Claude `UserPromptSubmit` hook; records lastPromptSnippet |
-| responding | `thinking_start` | thinking | **Determined actively by `ThinkingTimer`** (responding lasts ≥ 8s); no corresponding hook |
+| responding | *(8s timeout)* | thinking | Handled by `ThinkingTimer`; no corresponding hook or event |
 | idle / responding / thinking | `pre_tool_use` | toolUse | Claude `PreToolUse` hook, **with `tool_name != "AskUserQuestion"`** (AskUserQuestion uses the `ask_user` row below). `idle → toolUse` covers cold-start scenarios (subagent reroute / hosts missing SessionStart) |
 | toolUse | `post_tool_use` | responding | Claude `PostToolUse` hook, **with `tool_name != "AskUserQuestion"`** |
 | idle / responding / thinking / toolUse | `permission_ask` | permissionPrompt | Claude `PermissionRequest` hook (no more Notification fallback, see hooks-and-priority.md §1). `idle → permissionPrompt` is the fallback for the cold-start path where the first event of an unregistered session is a permission request |
@@ -612,7 +611,7 @@ Hopet does not require an ack; hook scripts can simply fire and forget, and fail
         "session_start", "session_end",
         "user_prompt",
         "pre_tool_use", "post_tool_use",
-        "thinking_start", "permission_ask",
+        "permission_ask",
         "ask_user", "ask_user_resolved",
         "stop", "error"
       ]
