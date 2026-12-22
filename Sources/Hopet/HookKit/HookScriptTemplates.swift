@@ -38,7 +38,7 @@ enum HookScriptTemplates {
                 entry("\(emitPath) --tool claude-code --event stop")
             ],
             "StopFailure": [
-                entry("\(emitPath) --tool claude-code --event error")
+                entry("\(emitPath) --tool claude-code --event stop_failure")
             ]
         ]
     }

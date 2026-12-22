@@ -32,7 +32,7 @@
 | Module | v0.1 | v0.2 | v0.3 |
 | --- | --- | --- | --- |
 | State-aware animations (Claude Code, idle / responding / thinking / tool-use / permission-prompt / ask-user / completed) | ✅ including ask-user (routed via the AskUserQuestion tool) | ✅ | ✅ |
-| Event source for the `error-interrupted` state | ⛔ enum value kept, but `PostToolUseFailure` is too routine and has been disabled; see [hooks-and-priority.md §1.1 note 2](./hooks-and-priority.md#11-subscribed-claude-code-hooks) | Depends on a real "session-level error" event appearing in the future | TBD |
+| Event source for the `error-interrupted` state | ✅ Claude `StopFailure` hook; tool failures do not trigger it, see [hooks-and-priority.md §1.1 note 2](./hooks-and-priority.md#11-subscribed-claude-code-hooks) | ✅ | ✅ |
 | Notch display Dynamic Notch | ✅ three states: collapsed / expanded / fullBubble | ✅ | ✅ |
 | Top floating bar fallback (Macs without a notch, `notch.fallbackBarEnabled`) | ✅ | ✅ | ✅ |
 | Desktop pet (**single global instance**, aggregating all AI tools and all sessions) | ✅ | ✅ | ✅ |
@@ -79,7 +79,7 @@ Complete mapping of the eight states (using the built-in "Hopi" baby seal theme 
 | --- | --- | --- | --- | --- | --- | --- |
 | **P0** | `ask-user` | Claude `PreToolUse` hook (`tool_name == AskUserQuestion`, fire-and-forget so the UI can show early) + `PermissionRequest` hook (same call, carries `requestId`, held until the user answers) | Tilts head + holds up a question-mark sign with both flippers | `❓ Waiting for your answer` | ⛔ banner placeholder | ✅ + that session's bubble auto-expands into a dialog bubble |
 | **P1** | `permission-prompt` | Claude `PermissionRequest` hook (the Notification compatibility fallback was removed to avoid double delivery) | Rears up alertly, eyes wide + flashing red exclamation mark | `⚠️ Permission needed` | ⛔ banner placeholder | ✅ |
-| **P2** | `error-interrupted` | **Currently no event source** — on Claude, `PostToolUseFailure` is too routine (non-zero exits from commands like `grep` / `head`), so it now only triggers `cancelPending` without changing state. The enum value is kept | Slumps into a limp mochi blob + small lightning bolt | `Interrupted` | Configurable | ⛔ (enum usable, but never triggered) |
+| **P2** | `error-interrupted` | Claude `StopFailure` hook: an API error (rate limit, auth, billing) ended the turn. Cleared by the next prompt. `PostToolUseFailure` does not change state, since non-zero exits from commands like `grep` / `head` are routine | Slumps into a limp mochi blob + small lightning bolt | `Interrupted` | Configurable | ✅ |
 | **P3** | `tool-use` | Claude `PreToolUse` hook (`tool_name != AskUserQuestion`) | Wears round glasses and flips through a book / tool icons float beside its flipper | `Running tool…` | — | ✅ |
 | **P4** | `thinking` | responding lasts ≥ 8 s (actively decided by `ThinkingTimer`, no corresponding hook) | Rests chin on a front flipper, ellipsis bubble blinking above its head | `Thinking deeply…` | — | ✅ |
 | **P5** | `responding` | Claude `UserPromptSubmit` hook | Both front flippers alternately tap a tiny keyboard | `Responding…` | — | ✅ |

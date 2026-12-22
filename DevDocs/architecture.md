@@ -18,7 +18,7 @@ In the table below, v0.1 means "must ship in the MVP"; v0.2+ means designed, wit
 
 | Capability | v0.1 | v0.2+ |
 | --- | --- | --- |
-| State-aware animation (idle / responding / thinking / tool-use / permission-prompt / ask-user / completed; the error-interrupted enum value is kept but its event source is disabled, see the note in §7.1) | ✅ Full Claude Code pipeline | — |
+| State-aware animation (idle / responding / thinking / tool-use / permission-prompt / ask-user / completed / error-interrupted) | ✅ Full Claude Code pipeline | — |
 | Claude Code hooks integration | ✅ | ✅ |
 | Dynamic Notch on notched displays + fallback top bar on models without a notch | ✅ | ✅ |
 | Desktop pet (**one global pet**: aggregates all AI tools and all sessions) | ✅ | ✅ |
@@ -362,7 +362,8 @@ public enum EventKind: String, Codable, Sendable {
     case askUser         = "ask_user"           // AskUserQuestion: PreToolUse path (fire-and-forget display) / PermissionRequest path (synchronous answers with requestId)
     case askUserResolved = "ask_user_resolved"  // PostToolUse + tool_name=AskUserQuestion
     case stop            = "stop"
-    case error           = "error"              // PostToolUseFailure / StopFailure; EventRouter only calls cancelPending and does not change PetState
+    case stopFailure     = "stop_failure"       // StopFailure: an API error ended the turn
+    case error           = "error"              // PostToolUseFailure; EventRouter only calls cancelPending and does not change PetState
 }
 ```
 
@@ -496,9 +497,12 @@ stateDiagram-v2
     thinking --> completed: stop
     toolUse --> completed: stop
     completed --> idle: 2s delay
+    responding --> errorInterrupted: stop_failure
+    errorInterrupted --> responding: user_prompt
+    errorInterrupted --> idle: session_start
 ```
 
-> The `error` event is **not in the state diagram**: in real Claude usage `PostToolUseFailure` includes non-zero exits from commands such as `grep` / `head` / `ls` and fires far too often; when the state machine receives `error`, it only triggers `EventRouter.cancelPending` to clear pending permission / answer bubbles, and **the current `PetState` stays unchanged**. The `errorInterrupted` state value is still kept, to be re-enabled once a real "session-level error" event source exists.
+> The `error` event is **not in the state diagram**: `PostToolUseFailure` includes non-zero exits from commands such as `grep` / `head` / `ls` and fires far too often, so `error` only triggers `EventRouter.cancelPending` to clear pending permission / answer bubbles, and **the current `PetState` stays unchanged**. A turn ended by an API error arrives as the separate `stop_failure` event.
 
 ### 7.2 Transition Table
 
@@ -519,6 +523,7 @@ stateDiagram-v2
 | askUser | `stop` | completed | Claude ends directly while in askUser (rare, but the fallback is kept) |
 | responding / toolUse / thinking | `stop` | completed | Claude `Stop` hook |
 | completed | *(2s timeout)* | idle | Handled by `CompletedDecayTimer` |
+| *(any)* | `stop_failure` | errorInterrupted | Claude `StopFailure` hook (rate limit, auth, billing); also clears pending bubbles. Drawn only from responding in §7.1 |
 | *(any)* | `error` | *(no change, cancelPending only)* | See the note in §7.1 |
 
 ### 7.3 Timeouts and Degradation
@@ -527,7 +532,7 @@ stateDiagram-v2
 | --- | --- |
 | **Automatic thinking upgrade** | `ThinkingTimer` scans every 500 ms and switches sessions that have stayed in `responding` for ≥ 8 s to `thinking`. The `thinking` state itself is not degraded further |
 | **Completed naturally returns to idle** | `CompletedDecayTimer` scans every second and switches `completed` back to `idle` after ≥ 2 s |
-| **Long-running toolUse** | `toolUse` **is never automatically degraded to idle** — it strictly waits for `post_tool_use` / `error` / `stop`, so long tasks such as `npm install` / `pytest` are not mistaken for idle halfway through |
+| **Long-running toolUse** | `toolUse` **is never automatically degraded to idle** — it strictly waits for `post_tool_use` / `stop` / `stop_failure`, so long tasks such as `npm install` / `pytest` are not mistaken for idle halfway through |
 | **Stale session cleanup (10 min)** | `CompletedDecayTimer` also checks `Session.lastActivityAt` and removes the session from the Registry if there has been no event for ≥ 10 min. A fallback for hosts such as the VS Code Claude extension that do not send the `SessionEnd` hook |
 | **Same-host dead session cleanup (90 s)** | `EventRouter.pruneStaleSiblings`: whenever an event creates a new Session, scan other Sessions with the same cwd / same terminal host (matching tty / terminalApp / terminalSessionId) and directly remove those whose `lastActivityAt` is > 90 s ago. Handles "repeatedly launching `claude` in the same terminal tab" |
 | **Recovery after app restart** | Not done. Session state is not persisted; restarting the app loses all Sessions, which are cold-rebuilt from the next event (the Registry has fallbacks on transitions such as `idle → permission_ask` / `idle → pre_tool_use`) |
@@ -613,7 +618,7 @@ Hopet does not require an ack; hook scripts can simply fire and forget, and fail
         "pre_tool_use", "post_tool_use",
         "permission_ask",
         "ask_user", "ask_user_resolved",
-        "stop", "error"
+        "stop", "stop_failure", "error"
       ]
     },
     "timestamp":   { "type": "string", "format": "date-time" },
@@ -700,7 +705,7 @@ The decision of "which hook subtype maps to which state" lives in settings.json 
       { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event stop" }] }
     ],
     "StopFailure": [
-      { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event error" }] }
+      { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event stop_failure" }] }
     ]
   }
 }
@@ -994,7 +999,6 @@ Both are left for evaluation in later versions. The v0.1 boundary is clear:
 - ⛔ `.hopettheme` zip distribution (v0.3+)
 - ⛔ Sparkle auto-update (v0.2+)
 - ⛔ `hopet` CLI companion (v0.2+)
-- ⛔ A working event source for the `error-interrupted` state (enum value kept; `PostToolUseFailure` is too routine, so the corresponding transition is disabled, see the note in §7.1)
 
 ### v0.2 (enhancements)
 

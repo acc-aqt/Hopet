@@ -52,6 +52,16 @@ final class HookInstallerTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: settings), first)
     }
 
+    func testFailedTurnsAndFailedToolsSendDifferentEvents() throws {
+        try installer.install(.claudeCode)
+
+        let json = try readSettings()
+        XCTAssertEqual(try hookCommands(in: json, key: "StopFailure"),
+                       ["\(emitPath) --tool claude-code --event stop_failure"])
+        XCTAssertEqual(try hookCommands(in: json, key: "PostToolUseFailure"),
+                       ["\(emitPath) --tool claude-code --event error"])
+    }
+
     func testInstallRefusesInvalidJSONAndLeavesFileUntouched() throws {
         let original = "{\"hooks\": {\"Stop\": [ // half-edited\n"
         try writeSettings(original)

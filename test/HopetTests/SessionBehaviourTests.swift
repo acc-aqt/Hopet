@@ -71,6 +71,7 @@ final class SessionBehaviourTests: XCTestCase {
         .permissionPrompt: [.sessionStart, .userPrompt, .permissionAsk],
         .askUser: [.sessionStart, .userPrompt, .askUser],
         .completed: [.sessionStart, .userPrompt, .stop],
+        .errorInterrupted: [.sessionStart, .userPrompt, .stopFailure],
     ]
 
     private func reach(_ target: PetState) {
@@ -88,7 +89,7 @@ final class SessionBehaviourTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        for start in Self.eventsToReach.keys {
+        for start in PetState.allCases {
             resetSessionGraph()
             reach(start)
             XCTAssertEqual(state(), start, "could not reach \(start)", file: file, line: line)
@@ -106,11 +107,11 @@ final class SessionBehaviourTests: XCTestCase {
     }
 
     func testSessionStartResetsAnyStateToIdle() {
-        assertTransitions(on: .sessionStart, from: Set(Self.eventsToReach.keys), to: .idle)
+        assertTransitions(on: .sessionStart, from: Set(PetState.allCases), to: .idle)
     }
 
     func testUserPromptEntersRespondingFromAnyState() {
-        assertTransitions(on: .userPrompt, from: Set(Self.eventsToReach.keys), to: .responding)
+        assertTransitions(on: .userPrompt, from: Set(PetState.allCases), to: .responding)
     }
 
     func testThinkingTimerEscalatesOnlyLongRunningResponding() {
@@ -156,6 +157,10 @@ final class SessionBehaviourTests: XCTestCase {
         assertTransitions(on: .error, from: [], to: .errorInterrupted)
     }
 
+    func testStopFailureEntersErrorInterruptedFromAnyState() {
+        assertTransitions(on: .stopFailure, from: Set(PetState.allCases), to: .errorInterrupted)
+    }
+
     func testSessionEndRemovesSession() {
         send(.sessionStart)
         send(.userPrompt)
@@ -172,10 +177,18 @@ final class SessionBehaviourTests: XCTestCase {
         XCTAssertNil(registry.session("s1")?.pendingQuestion)
     }
 
+    func testStopFailureClearsPendingQuestion() {
+        send(.sessionStart)
+        send(.askUser, payload: ["tool_input": AnyCodable(["question": "Which one?"])])
+
+        send(.stopFailure)
+        XCTAssertNil(registry.session("s1")?.pendingQuestion)
+    }
+
     // MARK: - Orphan events
 
     func testEndOfFlowEventsForUnknownSessionAreDropped() {
-        for kind in [EventKind.stop, .error, .postToolUse, .askUserResolved, .sessionEnd] {
+        for kind in [EventKind.stop, .stopFailure, .error, .postToolUse, .askUserResolved, .sessionEnd] {
             send(kind, "ghost")
             XCTAssertNil(registry.session("ghost"), "\(kind) created a session")
         }
@@ -229,6 +242,22 @@ final class SessionBehaviourTests: XCTestCase {
         send(.askUser, "b")
         XCTAssertEqual(pet().aggregatedState, .askUser)
         XCTAssertEqual(pet().drivenBySessionId, "b")
+    }
+
+    func testPetShowsFailedTurnOverRunningSessionUntilNextPrompt() {
+        send(.userPrompt, "failed")
+        send(.preToolUse, "busy")
+        send(.stopFailure, "failed")
+        XCTAssertEqual(pet().aggregatedState, .errorInterrupted)
+        XCTAssertEqual(pet().drivenBySessionId, "failed")
+
+        send(.permissionAsk, "waiting")
+        XCTAssertEqual(pet().aggregatedState, .permissionPrompt)
+
+        send(.sessionEnd, "waiting")
+        send(.userPrompt, "failed")
+        XCTAssertEqual(pet().aggregatedState, .toolUse)
+        XCTAssertEqual(pet().drivenBySessionId, "busy")
     }
 
     func testPriorityOrderIsFixed() {

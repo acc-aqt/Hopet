@@ -27,7 +27,7 @@ The table below lists every hook Claude Code currently publishes, per the offici
 | 6 | `PermissionRequest` | Permission dialog appears | `tool_name`, `tool_input`, `permission_suggestions` | ✅ allow/deny | ✅ registered → `permission_ask` |
 | 7 | `PermissionDenied` | Auto-denied in auto mode | `tool_name`, `tool_input` | No | ⛔ not subscribed in v0.1 (v0.2 may consider a separate animation) |
 | 8 | `PostToolUse` | Tool succeeded | `tool_name`, `tool_input`, `tool_response`, `duration_ms` | ✅ block/feedback | ✅ registered (routes AskUserQuestion → `ask_user_resolved`, others → `post_tool_use`) |
-| 9 | `PostToolUseFailure` | Tool failed | `tool_name`, `tool_input`, `error`, `is_interrupt`, `duration_ms` | No | ✅ registered → `error` (carries `is_interrupt` to distinguish user interruption vs. failure) |
+| 9 | `PostToolUseFailure` | Tool failed | `tool_name`, `tool_input`, `error`, `is_interrupt`, `duration_ms` | No | ✅ registered → `error` (clears pending bubbles, no state change; see §1.1 note 2) |
 | 10 | `PostToolBatch` | A batch of parallel tools completed | (batch metadata) | ✅ | ⛔ not subscribed in v0.1 |
 | 11 | `Notification` | A notification is sent | `notification_type` | No | ⛔ not subscribed. Formerly used as a compatibility fallback for `PermissionRequest`, but in actual Claude versions both hooks fire concurrently, delivering the same permission event twice; now only `PermissionRequest` is trusted, and without it we degrade to no bubble. |
 | 12 | `SubagentStart` | Subagent starts | `agent_type` | No | ⛔ not subscribed in v0.1 (aggregated into the main session's toolUse) |
@@ -35,7 +35,7 @@ The table below lists every hook Claude Code currently publishes, per the offici
 | 14 | `TaskCreated` | TaskCreate creates a task | (task metadata) | ✅ | ⛔ not subscribed in v0.1 |
 | 15 | `TaskCompleted` | Task marked complete | (task metadata) | ✅ | ⛔ not subscribed in v0.1 |
 | 16 | `Stop` | Claude finishes its reply | `transcript_path` (always present); some versions include an `assistant_message` field | ✅ | ✅ registered → `stop`. hopet-emit scans `transcript_path` backward and stops when it reaches this turn's user prompt (to avoid picking up a leftover end_turn from the previous turn), accepting only `stop_reason=="end_turn"` assistant text that comes after it; it also skips transitional text from intermediate `tool_use` turns. If the end_turn line has not been flushed yet, it uses `DispatchSource` to watch transcript write/extend and rereads on each event, with a 5s timeout fallback (the hook is fire-and-forget and does not block Claude). The text is truncated to 120 characters and sent upstream with the payload (field name `assistant_message`). EventRouter writes it to `Session.lastAssistantMessage` for display on the second line of the default bubble; it is cleared by the next `UserPromptSubmit` |
-| 17 | `StopFailure` | Turn terminated by an API error | `error_type` (rate_limit/auth_failed/billing_error/...) | No | ✅ registered → `error` (carries error_type) |
+| 17 | `StopFailure` | Turn terminated by an API error; fires instead of `Stop` | `error` (rate_limit/authentication_failed/billing_error/...), `error_details` | No | ✅ registered → `stop_failure` → `errorInterrupted` (the error type is not forwarded; see §1.1 note 2) |
 | 18 | `TeammateIdle` | Agent team teammate goes idle | (team metadata) | ✅ | ⛔ not subscribed in v0.1 |
 | 19 | `InstructionsLoaded` | CLAUDE.md / .claude/rules/*.md loaded | `file_path`, `load_reason`, `memory_type` | No | ⛔ not subscribed |
 | 20 | `ConfigChange` | Config file changed | `source` (user_settings/project_settings/...) | ✅ (except policy) | ⛔ not subscribed |
@@ -59,14 +59,14 @@ PostToolUse → ask_user_resolved (when tool_name=AskUserQuestion) | post_tool_u
 PostToolUseFailure → error
 PermissionRequest → permission_ask
 Stop → stop
-StopFailure → error
+StopFailure → stop_failure
 ```
 
 > Authoritative source: `claudeHooks(emitPath:)` in `Sources/Hopet/HookKit/HookScriptTemplates.swift`.
 >
 > Note 1: Earlier versions also registered `Notification --require notification_type=permission_prompt` as a compatibility fallback for `PermissionRequest`; in practice it fired concurrently with `PermissionRequest`, delivering the same permission request twice, so it was removed entirely.
 >
-> Note 2: `error` events **no longer change** `PetState`. In real Claude usage, `PostToolUseFailure` includes non-zero exits from commands like `grep`/`head` and fires far too often; switching the seal to `error-interrupted` every time would make users think the session had failed. The code now makes `error` only trigger `cancelPending` (clearing any pending permission/answer bubble) while leaving the current `PetState` unchanged (see the comments in `SessionStateMachine.swift`). The `errorInterrupted` state value is kept, to be re-enabled once a real "session-level error" event source appears.
+> Note 2: the two failure hooks use distinct events because they mean different things. `PostToolUseFailure` → `error` includes non-zero exits from commands like `grep`/`head` and fires far too often; switching the seal to `error-interrupted` every time would make users think the session had failed, so `error` only triggers `cancelPending` (clearing any pending permission/answer bubble) and leaves the `PetState` unchanged. `StopFailure` → `stop_failure` means the turn really is over: it also clears pending bubbles and moves the session to `errorInterrupted` until the next `user_prompt` or `session_start`.
 
 ### 1.2 Codex CLI (removed)
 
@@ -82,7 +82,7 @@ In the new design the pet is a **single global instance**: all active sessions o
 | --- | --- | --- | --- |
 | **P0** | `askUser` | Claude called AskUserQuestion and is waiting for the user's answer | User action directly blocks session progress; must be highest |
 | **P1** | `permissionPrompt` | Claude raised a permission request | Also blocking, but slightly lower than askUser since the user can occasionally "skip" it |
-| **P2** | `errorInterrupted` | Tool / turn failure (enum value kept, but since v0.1 no event source switches to this state — see §1.1 note 2) | The user needs to notice, but it is already terminal and does not block the next action |
+| **P2** | `errorInterrupted` | An API error (rate limit, auth, billing) ended the turn (`StopFailure`; tool failures do not count, see §1.1 note 2) | The user needs to notice, but it is already terminal and does not block the next action |
 | **P3** | `toolUse` | Running a tool | Actively doing work; needs a clear "busy" signal |
 | **P4** | `thinking` | Extended thinking (`responding` lasting ≥ 8s) | "Heavier" than a normal reply; should outrank responding |
 | **P5** | `responding` | Normal reply in progress | — |

@@ -11,6 +11,7 @@ public enum EventKind: String, Codable, Sendable {
     case askUser         = "ask_user"
     case askUserResolved = "ask_user_resolved"
     case stop            = "stop"
+    case stopFailure     = "stop_failure"
     case error           = "error"
 }
 
