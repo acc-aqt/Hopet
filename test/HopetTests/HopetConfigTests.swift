@@ -17,4 +17,66 @@ final class HopetConfigTests: XCTestCase {
         let decoded = try JSONDecoder().decode(HopetConfig.self, from: JSONEncoder().encode(config))
         XCTAssertEqual(decoded.petPosition, CGPoint(x: 120, y: 340))
     }
+
+    func testInvalidAppearanceResetsOnlyAppearance() throws {
+        let config = try decode("""
+        {"version":1,"appearance":"sepia","activeThemeId":"custom.theme","listeners":{"claudeCode":false},"petPosition":[120,340]}
+        """)
+        XCTAssertEqual(config, HopetConfig(
+            appearance: .system,
+            activeThemeId: "custom.theme",
+            listeners: .init(claudeCode: false),
+            petPosition: CGPoint(x: 120, y: 340)
+        ))
+    }
+
+    func testMissingFieldsUseTheirDefaultsAndKeepTheRest() throws {
+        XCTAssertEqual(try decode("{}"), .default)
+        XCTAssertEqual(
+            try decode(#"{"activeThemeId":"custom.theme"}"#),
+            HopetConfig(activeThemeId: "custom.theme")
+        )
+        XCTAssertEqual(
+            try decode(#"{"version":1,"appearance":"dark","listeners":{}}"#),
+            HopetConfig(appearance: .dark, listeners: .init(claudeCode: true))
+        )
+    }
+
+    func testInvalidPetPositionResetsOnlyPetPosition() throws {
+        for value in ["\"left\"", "[120]", "{\"x\":120}", "null"] {
+            XCTAssertEqual(
+                try decode(#"{"version":1,"activeThemeId":"custom.theme","petPosition":\#(value)}"#),
+                HopetConfig(activeThemeId: "custom.theme"),
+                value
+            )
+        }
+    }
+
+    func testInvalidListenersResetOnlyListeners() throws {
+        for value in ["\"off\"", "{\"claudeCode\":\"off\"}"] {
+            XCTAssertEqual(
+                try decode(#"{"version":1,"appearance":"dark","activeThemeId":"custom.theme","listeners":\#(value)}"#),
+                HopetConfig(appearance: .dark, activeThemeId: "custom.theme"),
+                value
+            )
+        }
+    }
+
+    func testUnknownVersionYieldsFullDefaults() throws {
+        let config = try decode("""
+        {"version":2,"appearance":"dark","activeThemeId":"custom.theme","listeners":{"claudeCode":false},"petPosition":[120,340]}
+        """)
+        XCTAssertEqual(config, .default)
+    }
+
+    func testLegacyKeysAreIgnored() throws {
+        let config = try decode("""
+        {"version":1,"activeThemeId":"custom.theme","listeners":{"claudeCode":false,"codex":true},"bindings":[]}
+        """)
+        XCTAssertEqual(config, HopetConfig(activeThemeId: "custom.theme", listeners: .init(claudeCode: false)))
+    }
+
+    private func decode(_ json: String) throws -> HopetConfig {
+        try JSONDecoder().decode(HopetConfig.self, from: Data(json.utf8))
+    }
 }
