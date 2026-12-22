@@ -169,7 +169,7 @@ public final class PermissionPrompter {
     }
 
     /// The user submits answers. answers looks like `{ "question text": "answer" }`, mapped in questions order.
-    /// Also supports cancel: passing cancel = true replies deny, letting Claude use its own UI.
+    /// cancel = true replies "ask", the same handoff as `resolve`: Claude shows its own AskUserQuestion prompt.
     public func resolveAskUser(sessionId: String, requestId: String, answers: [String: String], cancel: Bool = false) {
         let sid = sessionId.hopetShortId
         let rid = requestId.hopetShortId
@@ -183,11 +183,10 @@ public final class PermissionPrompter {
             return
         }
 
-        // Default behavior: cancel -> deny; otherwise -> allow + updatedInput.
         let response: PermissionResponse
         if cancel {
-            HopetLog.trace("askuser", "resolve sid=\(sid) reqId=\(rid) decision=deny(cancel)")
-            response = PermissionResponse(requestId: requestId, decision: "deny", reason: "User cancelled")
+            HopetLog.trace("askuser", "resolve sid=\(sid) reqId=\(rid) decision=ask(cancel)")
+            response = PermissionResponse(requestId: requestId, decision: "ask")
         } else if let pending = registry.session(sessionId)?.pendingAskUser,
                   pending.requestId == requestId {
             HopetLog.trace("askuser", "resolve sid=\(sid) reqId=\(rid) decision=allow answers=\(answers.count)")
