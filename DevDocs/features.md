@@ -293,7 +293,7 @@ No hard limit. About five default cards fit before the list scrolls; a pixel scr
 
 A custom-drawn `PixelTabBar` segmented control at the top (not the system `TabView`), with everything rendered on `PixelGridBackground`, in the same visual language as the pet bubbles. See [preferences.md §11](./preferences.md#11-pixel-style-visual-consistency) for the pixel-art design and [preferences.md §11.6](./preferences.md#116-per-tab-pixel-mapping) for the components of each tab.
 
-Tab order: **Overview · Themes · Appearance · Hooks · Behavior · About**.
+The tab order is in [preferences.md §2](./preferences.md#2-entry-point-and-window).
 
 #### 3.6.1 Overview
 
@@ -350,7 +350,7 @@ flowchart TD
 
 The same scan runs again after an import or a delete.
 
-GIFs are played with their embedded per-frame delays. Codex pets are played directly from the atlas, using the first 9 standard action rows; no intermediate GIF files are generated. Rendering and caching are described in [preferences.md §6.3](./preferences.md#63-gif-rendering).
+GIFs are played with their embedded per-frame delays. Codex pets are played directly from the atlas, using 8 of the 9 standard action rows (§3.7.3); no intermediate GIF files are generated. Rendering and caching are described in [preferences.md §6.3](./preferences.md#63-gif-rendering).
 
 #### 3.7.2 Importing User Themes
 
@@ -366,7 +366,7 @@ Matching, validation, storage and rollback rules are in [preferences.md §5.3](.
 
 #### 3.7.3 Quick Guide to Custom Themes
 
-1. Prepare 8 GIFs named by `PetState.rawValue`: `idle.gif` / `responding.gif` / `thinking.gif` / `tool-use.gif` / `permission-prompt.gif` / `ask-user.gif` / `completed.gif` / `error-interrupted.gif`
+1. Prepare 8 GIFs, one per state, with the file names listed in [preferences.md §5.1](./preferences.md#51-directory-structure)
 2. Put them in a folder or pack them into a `.zip`
 3. In ThemesTab click Import Theme…, then Choose Folder / Zip… and pick it; the name is suggested from the file name and can be changed
 4. Click Import, then Apply on the new theme
@@ -375,7 +375,7 @@ Matching, validation, storage and rollback rules are in [preferences.md §5.3](.
 - Transparent-background GIFs; every state loops, so the last frame should join the first seamlessly
 - All 8 files **are required** — if any one is missing, the theme cannot be imported
 
-**Codex pet state mapping**: Hopet's session states emphasize "what is needed right now" more than the Codex atlas action rows do. The default mapping is fixed as follows; state colors, bubbles, and permission interactions are still rendered by Hopet itself:
+**Codex pet state mapping**: Hopet's session states emphasize "what is needed right now" more than the Codex atlas action rows do. `CodexPetStateMapping` owns the fixed mapping; the table adds the reason for each row. State colors, bubbles, and permission interactions are still rendered by Hopet itself:
 
 | Hopet state | Codex atlas row | Design rationale |
 | --- | --- | --- |
@@ -388,7 +388,7 @@ Matching, validation, storage and rollback rules are in [preferences.md §5.3](.
 | `completed` | `jumping` | Positive feedback after completion |
 | `error-interrupted` | `failed` | Failure/interruption feedback |
 
-`run left` is a Codex facing-direction animation and does not represent a distinct session state. Hopet's pet only moves when the user drags it, so it is not mapped. The mapping lives in `CodexPetStateMapping`.
+`run left` is a Codex facing-direction animation and does not represent a distinct session state. Hopet's pet only moves when the user drags it, so it is not mapped.
 
 ---
 
@@ -427,15 +427,15 @@ There is no install button: Hopet does this at every launch (`SceneRouter.boot()
 2. Compare the hooks in `~/.claude/settings.json` with the ones this version registers (`HookInstaller.isUpToDate`). If they match, stop here: the file is not rewritten
 3. Read `~/.claude/settings.json`. A missing or empty file is treated as `{}` and created on write. If the file exists but is not a JSON object (syntax error, unreadable, top level not an object), **abort**: the file is left byte-for-byte unchanged and the reason is shown in the Hooks tab and in the Doctor output
 4. Back it up next to the original as `settings.hopet.<ISO 8601 timestamp>.bak` (colons replaced by `-`; a counter is added if the name is taken). If the backup fails, **abort** without writing
-5. Merge the entries from `HookScriptTemplates.claudeHooks(emitPath:)` (routing explained in [architecture.md §8.4.2](./architecture.md#842-hook-registration-and-routing)): entries written by an earlier Hopet are replaced, the user's own hooks for the same event are kept
+5. Merge the entries from `HookScriptTemplates.claudeHooks(emitPath:)` (routing explained in [architecture.md §8.4.2](./architecture.md#842-hook-registration-and-routing)): commands written by an earlier Hopet are replaced, or removed if this version no longer registers their event. The user's own hooks are kept, including commands that share a group with a Hopet command
 
 A failure never stops the app from launching. The Doctor is not run automatically (§5.4).
 
 ### 5.2 Uninstallation
 
-Not available in the UI yet; planned for v0.3. `HookInstaller.uninstall(_:)` already removes Hopet's entries, keeps the user's other hooks and makes a backup first, but nothing calls it.
+Not available in the UI yet, but planned ([architecture.md §13](./architecture.md#13-milestone-roadmap)). `HookInstaller.uninstall(_:)` already removes Hopet's commands, keeps the user's own hooks and makes a backup first, but nothing calls it.
 
-To uninstall by hand, quit Hopet, delete the entries whose command contains `/.hopet/bin/hopet-emit` from `~/.claude/settings.json`, and delete `~/.hopet/` (this includes imported themes and settings). Launching Hopet again reinstalls the hooks. To stop Hopet from reacting without removing anything, use the listener toggle (§3.6.4).
+To uninstall by hand, quit Hopet, delete the commands that contain `/.hopet/bin/hopet-emit` from `~/.claude/settings.json`, and delete `~/.hopet/` (this includes imported themes and settings). Launching Hopet again reinstalls the hooks. To stop Hopet from reacting without removing anything, use the listener toggle (§3.6.4).
 
 ### 5.3 Upgrades
 

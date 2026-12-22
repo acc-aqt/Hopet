@@ -97,25 +97,29 @@ Aider, etc.).
   focus, joins every Space, and stays out of `⌘Tab` cycling
 - **Sprite animations** driven by the active theme — eight bundled
   animations for the Hopi theme
-- **Drag-to-move**, kept within the visible area of the current screen
+- **Drag-to-move** — drop the pet anywhere on any display; it stays
+  within the visible area and returns to the same position on the next
+  launch
 - **Inline interaction bubbles** — permission prompts expand into an
-  Allow / Deny / Defer-to-terminal card; AskUserQuestion expands into a
+  Deny / Handoff / Allow card (Handoff returns the request to the
+  terminal); AskUserQuestion expands into a
   per-question answer card with options plus a free-text fallback
 
 ### Dynamic Notch / top status bar
 
 - **Dynamic Notch, enabled by default on notched MacBooks** — a compact
   status capsule follows the highest-priority session and reports states
-  such as `Idle`, `Responding…`, `Thinking…`, `Running tool…`,
+  such as `Idle`, `Responding…`, `Thinking deeply…`, `Running tool…`,
   `Permission needed`, and `Waiting for your answer`
-- **Expandable interaction** — click the capsule, or let a permission
-  request, AskUserQuestion, or completion summary expand it into cards
+- **Expandable interaction** — hover over the capsule and click **↓** to
+  see session details; a permission request, AskUserQuestion, or
+  completion summary expands it into a card on its own
 - **Resolve requests in place** — permission requests, AskUserQuestion,
   and plan approvals can be handled from the notch; responses travel back
   through the hook socket to the agent
 - **Fallback for Macs without a notch** — optionally show the same status
-  bar at the top center of the display; it is off by default to avoid
-  covering the menu bar
+  bar at the top center of the display; it is off by default because it
+  sits below the menu bar, where it can cover other windows
 - **Controls** — toggle **Show notch bar** in **Overview → Display** or
   **Behavior → Notch**. On a non-notched display, also enable **Show top
   bar on non-notch displays**.
@@ -125,7 +129,9 @@ Aider, etc.).
 - **Built-in Hopi theme** — eight pixel-art seal animations bundled in the
   app
 - **GIF theme import** — give the theme a name and provide eight GIFs (one
-  per `PetState`); file format and animation frames are validated on import
+  per `PetState`). The import checks the `.gif` extension and that each
+  file opens as an image; it does not detect another image format
+  renamed to `.gif`
 - **Direct Codex pet import** — select a Codex pet folder / ZIP archive
   containing `pet.json` and `spritesheet.png` or `spritesheet.webp`. Both
   v1 (8×9) and current v2 (8×11) sheets are supported; format, dimensions,
@@ -197,8 +203,10 @@ below) on any Mac running macOS 14 or later.
 
 On first launch the app installs its Claude Code hooks and copies the
 `hopet-emit` helper to `~/.hopet/bin/`. The merge is non-destructive
-— existing hooks in `~/.claude/settings.json` are preserved. Subsequent
-launches skip the step if the hooks are already in place.
+— existing hooks in `~/.claude/settings.json` are preserved. Every
+later launch copies the current `hopet-emit` again and replaces Hopet
+hooks from an older version; if the hooks are up to date,
+`settings.json` is not touched.
 
 The **Hooks** tab in Preferences has a single listener toggle that
 soft-mutes Claude Code events without touching the hook files (events

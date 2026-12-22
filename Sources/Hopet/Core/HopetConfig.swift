@@ -34,7 +34,7 @@ public struct HopetConfig: Codable, Equatable, Sendable {
 
     /// Listener soft switch (compromise mute). Toggling does not touch hook files - hooks are installed at launch;
     /// off only makes EventRouter silently drop events and SceneRouter clear bubbles with no pending decision.
-    /// Bubbles with a pending decision stay until the user resolves them. Full uninstall goes through the Hooks tab (planned for v0.3).
+    /// Bubbles with a pending decision stay until the user resolves them. Full uninstall goes through the Hooks tab (planned, architecture.md §13).
     /// See preferences.md §11.6.
     public struct Listeners: Codable, Equatable, Sendable {
         public var claudeCode: Bool

@@ -165,6 +165,7 @@ flowchart LR
     Panel --> Theme
     Panel --> Hook
     Panel --> Pet
+    Panel --> App
     Notch --> Core
     Notch --> Pet
     Notch --> Theme
@@ -277,7 +278,7 @@ The declarations live in `Sources/Hopet/Models/`; this section explains only wha
 
 Three fields hold a card that waits for the user. `pendingKind` picks the one to show:
 
-- **`pendingPermission`**: a permission request. `details` holds the labeled text blocks for the card, built from the complete tool input, because Allow approves all of it. For `ExitPlanMode`, `plan` holds the plan markdown and the card becomes a plan approval.
+- **`pendingPermission`**: a permission request. `details` holds the labeled text blocks for the card, built from the full tool input rather than the 256-character fields (§8.4.3), because Allow approves all of it. Long previews are still cut; the rules are in [features.md §3.4.1](./features.md#341-permissionrequest-auto-expand). For `ExitPlanMode`, `plan` holds the plan markdown and the card becomes a plan approval.
 - **`pendingAskUser`**: a structured AskUserQuestion. `originalToolInputJSON` keeps the original tool input because the reply must return it with the `answers` added; Claude treats that as the tool result.
 - **`pendingQuestion`**: display-only text from the `PreToolUse` hook, shown until the structured request arrives (§8.4.2).
 
@@ -324,38 +325,20 @@ The pet is globally unique, so there is only one global theme value: `HopetConfi
 
 ### 7.1 State Diagram
 
-`SessionStateMachine.nextState(from:event:)` owns the transitions. It is a pure function: it takes the current state and an event and returns the next state, or nil when the event is ignored. The diagram is an overview of the main paths, not the full list.
+`SessionStateMachine.nextState(from:event:)` owns the transitions. It is a pure function: it takes the current state and an event and returns the next state, or nil when the event is ignored. The diagram only shows the phases a session moves through; for the exact transitions and their events read the function, for the reasons behind them §7.2.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> idle: session_start
-    idle --> responding: user_prompt
-    idle --> permissionPrompt: permission_ask
-    idle --> askUser: ask_user
-    idle --> toolUse: pre_tool_use
-    responding --> thinking: 8s in responding
-    responding --> toolUse: pre_tool_use
-    thinking --> toolUse: pre_tool_use
-    toolUse --> responding: post_tool_use
-    responding --> permissionPrompt: permission_ask
-    thinking --> permissionPrompt: permission_ask
-    toolUse --> permissionPrompt: permission_ask
-    permissionPrompt --> responding: post_tool_use
-    permissionPrompt --> completed: stop
-    responding --> askUser: ask_user
-    thinking --> askUser: ask_user
-    toolUse --> askUser: ask_user
-    askUser --> responding: ask_user_resolved
-    askUser --> responding: user_prompt
-    askUser --> completed: stop
-    responding --> completed: stop
-    thinking --> completed: stop
-    toolUse --> completed: stop
-    completed --> idle: 2s delay
-    completed --> responding: user_prompt
-    responding --> errorInterrupted: stop_failure
-    errorInterrupted --> responding: user_prompt
-    errorInterrupted --> idle: session_start
+    state "working (responding, thinking, toolUse)" as working
+    state "waiting for the user (permissionPrompt, askUser)" as waiting
+    [*] --> idle
+    idle --> working: turn starts
+    working --> waiting: Claude needs the user
+    waiting --> working: resolved
+    working --> completed: turn ends
+    completed --> idle: short delay
+    working --> errorInterrupted: API error ends the turn
+    errorInterrupted --> working: next prompt
 ```
 
 > The `error` event is **not in the state diagram**: `PostToolUseFailure` includes non-zero exits from commands such as `grep` / `head` / `ls` and fires far too often, so `error` only clears a pending permission / answer card (§7.2), and **the current `PetState` stays unchanged**. A turn ended by an API error arrives as the separate `stop_failure` event.
@@ -500,7 +483,7 @@ The decision of "which hook maps to which event" lives in these flags inside set
 
 `hopet-emit` copies only allow-listed fields of the Claude hook stdin into `StateEvent.payload` and drops everything else, to reduce exposure of sensitive data (§10.3). The list is owned by `allowedKeys` in `Sources/hopet-emit/main.swift`.
 
-- String values are cut to 256 characters. Dotted entries such as `tool_input.command` are copied as separate, equally cut fields. The nested `tool_input` object is passed whole, because the permission card must show the complete input and the AskUserQuestion card needs the full question list.
+- String values are cut to 256 characters. Dotted entries such as `tool_input.command` are copied as separate, equally cut fields. The nested `tool_input` object is passed whole, because the permission card must not be limited to 256 characters (its own limits are in [features.md §3.4.1](./features.md#341-permissionrequest-auto-expand)) and the AskUserQuestion card needs the full question list.
 - The subagent markers are included so Hopet can reroute subagent events (§7.4).
 - `assistant_message` is not in the list: `hopet-emit` adds it itself for the `Stop` hook, from stdin or from the transcript.
 
@@ -529,7 +512,7 @@ The app generates the `id`: the slug keeps the directory readable, the random su
 
 `UserThemeImporter` accepts eight single GIFs, or a folder / `.zip` that it scans for a GIF theme or a Codex pet. The checks exist for these reasons:
 
-- The GIF type is checked by content type (UTI) and by decoding at least one frame, so a renamed or broken file is rejected at import instead of showing an empty pet later.
+- The GIF type is checked by content type (UTI) and by opening it and finding at least one frame, so a broken file is rejected at import instead of showing an empty pet later. macOS derives the content type from the file extension, so another image format renamed to `.gif` is not caught ([preferences.md §5.3.C](./preferences.md#53c-persistence)).
 - The Codex sprite sheet must match the exact dimensions of its version, and its visible frames must be contiguous, so no blank frames are played. It is copied unchanged, which keeps its alpha channel.
 - If copying or writing the manifest fails, the partial directory is deleted.
 
@@ -666,11 +649,11 @@ The pet is globally unique, and the bubble column is a **vertical stack pinned a
 
 **Default card**: directory and title in the first line, with a `stateDurationPhrase` ("running 3s" / "5m ago") on the right; `lastAssistantMessage` in the second line, or the state label when there is none. The ✕ in the top-right corner clears zombie bubbles — if a live session is closed by mistake, its next event that starts a flow (§6.5) brings it back.
 
-**When a Permission is triggered**: the bubble becomes a decision card with the tool name, the complete tool input (scrollable, with invisible characters made visible) and Deny / Handoff / Allow. Handoff sends `ask`, so Claude uses its own terminal prompt. `ExitPlanMode` gets a plan-approval card instead, with the plan markdown and a feedback field whose text is sent as the deny reason.
+**When a Permission is triggered**: the bubble becomes a decision card with the tool name, the tool input (scrollable, with invisible characters made visible and long previews cut, see [features.md §3.4.1](./features.md#341-permissionrequest-auto-expand)) and Deny / Handoff / Allow. Handoff sends `ask`, so Claude uses its own terminal prompt. `ExitPlanMode` gets a plan-approval card instead, with the plan markdown and a feedback field whose text is sent as the deny reason.
 
 **When AskUserQuestion is triggered**: the bubble becomes an answer card with Claude's question, its options and a custom text field. Multiple questions are answered page by page; a `multiSelect` question has checkboxes instead of the text field, and the checked labels are joined on submit. Submitting the last page sends a single `allow` reply whose `updatedInput` is the original tool input plus `answers`, so Claude gets the result directly (no reliance on PTY injection or terminal automation; works across all hosts). ✕ hands the question back to Claude's own prompt.
 
-The notch offers the same decisions for the leader session (§5.4).
+The notch shows cards for the leader session (§5.4). Its permission card offers the same decisions. Its plan card has only **Keep Planning** and **Approve**: no handoff and no feedback field. Its AskUserQuestion card has a text field only for questions without options.
 
 ### 12.5 About "free-form message input in bubbles" — a feature not done in v0.1
 
@@ -750,6 +733,7 @@ Both are left for evaluation in later versions. The v0.1 boundary is clear:
 
 ### v0.3 (polish)
 
+- [ ] Hook uninstall in the Hooks tab (`HookInstaller.uninstall` is ready)
 - [ ] `.hopettheme` zip distribution + safe extraction checks (see §9.4)
 - [ ] Theme creation guide + sample project
 - [ ] User-defined state → animation mapping (edited in preferences)

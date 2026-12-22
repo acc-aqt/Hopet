@@ -54,7 +54,7 @@ Rows marked ✅ in the §1 table are subscribed. The registrations, including th
 >
 > Note 2: the two failure hooks use distinct events because they mean different things. `PostToolUseFailure` → `error` includes non-zero exits from commands like `grep`/`head` and fires far too often; switching the seal to `error-interrupted` every time would make users think the session had failed, so `error` only triggers `cancelPending` (clearing any pending permission/answer bubble) and leaves the `PetState` unchanged. `StopFailure` → `stop_failure` means the turn really is over: it also clears pending bubbles and moves the session to `errorInterrupted` until the next `user_prompt` or `session_start`.
 >
-> Note 3: hooks written by an older Hopet are replaced at launch: `HookInstaller.isUpToDate` compares the installed commands with `claudeHooks(emitPath:)`, so routing changes reach existing installations.
+> Note 3: hooks written by an older Hopet are replaced at launch: `HookInstaller.isUpToDate` compares the installed commands with `claudeHooks(emitPath:)`, so routing changes reach existing installations. Hopet commands under an event that is no longer registered, such as the `Notification` hook of note 1, count as outdated and are removed too. Only Hopet's own commands are touched, even when a user command shares their group.
 
 ### 1.2 Codex CLI (removed)
 
@@ -139,11 +139,13 @@ Each fact has exactly one owner. For the facts below the owner is Swift code, an
 | Leader choice and tie-break | `PetAggregator.recompute()` | `SessionBehaviourTests` | §2.2, §3 |
 | State transitions | `SessionStateMachine.nextState(from:event:)` | `SessionBehaviourTests` | [architecture.md §7](./architecture.md#7-session-state-machine) |
 | Event kinds | `EventKind` | — | §1 |
-| Payload allow-list | `allowedKeys` in `Sources/hopet-emit/main.swift` | — | [architecture.md §8.4.3](./architecture.md#843-the-payload-allow-list) |
+| Payload allow-list | `allowedKeys` in `Sources/hopet-emit/main.swift` | `EmitPayloadTests` | [architecture.md §8.4.3](./architecture.md#843-the-payload-allow-list) |
 | Preference keys in `config.json` | `HopetConfig` | `HopetConfigTests` | [preferences.md §4.3](./preferences.md#43-preference-keys) |
+| Codex pet row for each state | `CodexPetStateMapping` | — | [features.md §3.7.3](./features.md#373-quick-guide-to-custom-themes) |
 
-Three doc tables name these facts on purpose, because their other columns exist nowhere in code. Update them in the same PR as the code:
+Four doc tables name these facts on purpose, because their other columns exist nowhere in code. Update them in the same PR as the code:
 
 - The §1 hook table, when a hook, `EventKind` or payload field is added or removed. When Claude Code releases a new hook, add a row there and, if Hopet should subscribe, an item in [architecture.md §13](./architecture.md#13-milestone-roadmap).
 - The §2 state table, when the order changes.
 - The preference-key table in [preferences.md §4.3](./preferences.md#43-preference-keys), which is the only list of preference keys.
+- The Codex mapping table in [features.md §3.7.3](./features.md#373-quick-guide-to-custom-themes), when a state is mapped to another row.

@@ -156,7 +156,7 @@ public final class SceneRouter {
 
     /// Ensures this version's hooks for all recognized AI tools are installed at launch. Skips if already up to date (avoids
     /// rewriting files and piling up backups on every launch); hooks from an older version are replaced. The listener toggle no longer affects this - it only mutes at the EventRouter entry.
-    /// Actually uninstalling Hopet hooks goes through an explicit entry in the Hooks tab (planned for v0.3).
+    /// Actually uninstalling Hopet hooks goes through an explicit entry in the Hooks tab (planned, architecture.md §13).
     private func ensureHooksInstalled() {
         for tool in AITool.recognized {
             installIfNeeded(tool)
