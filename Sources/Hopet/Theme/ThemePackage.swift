@@ -48,7 +48,8 @@ public struct ThemePackage: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Frame animation source: built-in themes use a PNG frame directory in the resource bundle, user themes use a single GIF file.
+/// Frame animation source: built-in themes use a PNG frame directory in the resource bundle, GIF themes use one file per state,
+/// imported Codex pets one row of their sprite sheet.
 /// See preferences.md §4.1.
 public enum FrameAnimation: Hashable, Sendable {
     case bundlePNG(directory: String, framesPerSecond: Double)

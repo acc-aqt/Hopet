@@ -10,7 +10,7 @@ public struct SessionBubble: Identifiable, Sendable {
     public var hasTitle: Bool
     public var displayCwd: String
     public var state: PetState
-    /// Opening of the latest Claude reply extracted by the Stop hook (already ≤120 chars). Rendered as the default card's second line; not rendered when nil.
+    /// Opening of the latest Claude reply extracted by the Stop hook (already ≤120 chars). Rendered as the default card's second line; the state label is shown when nil.
     public var lastAssistantMessage: String?
     public var pendingQuestion: String?
     public var pendingAskUser: PendingAskUser?

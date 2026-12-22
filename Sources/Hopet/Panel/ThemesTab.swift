@@ -133,7 +133,7 @@ private struct ThemeRow: View {
     }
 }
 
-/// Theme preview tile: renders the first frame of the idle animation (falls back by PetState priority when idle is missing).
+/// Theme preview tile: plays the idle animation (falls back by PetState priority when idle is missing).
 private struct ThemePreviewTile: View {
     @Environment(\.colorScheme) private var colorScheme
     let theme: ThemePackage
