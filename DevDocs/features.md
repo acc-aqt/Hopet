@@ -33,7 +33,7 @@
 | --- | --- | --- | --- |
 | State-aware animations (Claude Code, idle / responding / thinking / tool-use / permission-prompt / ask-user / completed) | ✅ including ask-user (routed via the AskUserQuestion tool) | ✅ | ✅ |
 | Event source for the `error-interrupted` state | ⛔ enum value kept, but `PostToolUseFailure` is too routine and has been disabled; see [hooks-and-priority.md §1.1 note 2](./hooks-and-priority.md#11-subscribed-claude-code-hooks) | Depends on a real "session-level error" event appearing in the future | TBD |
-| Notch display Dynamic Notch | ✅ three states: collapsed / expanded / fullBubble | ✅ | ✅ |
+| Notch display Dynamic Notch | ✅ two states: collapsed / expanded | ✅ | ✅ |
 | Top floating bar fallback (Macs without a notch, `notch.fallbackBarEnabled`) | ✅ | ✅ | ✅ |
 | Desktop pet (**single global instance**, aggregating all AI tools and all sessions) | ✅ | ✅ | ✅ |
 | Session bubbles (**vertical stack pinned above the pet's head + ScrollView scrolling**, one bubble = one active session) | ✅ shows last cwd component / title / latest reply summary / status badge / state duration | ✅ | ✅ |
@@ -94,7 +94,7 @@ Animation switching is handled directly by `withAnimation` in the SwiftUI view l
 
 ### 3.2 Notch Display Dynamic Notch
 
-#### 3.2.1 Three-State Design
+#### 3.2.1 Two-State Design
 
 ```mermaid
 stateDiagram-v2
@@ -109,7 +109,6 @@ Visual presentation of each state:
 | --- | --- | --- | --- |
 | **collapsed** | A black area close to the physical notch width (about 160–220 pt on notched Macs, 184 pt for the no-notch fallback); height = top notch safe area + 26 pt status strip | The bottom status strip shows a small colored dot + the highest-priority state text (`Idle` / `Thinking…` / `Responding…`, etc.); on hover a ↓ appears on the right | Default state |
 | **expanded** | Max width 560 pt; height wraps content and never exceeds 1/4 of the screen height; the completed summary stays for 3s on its own before collapsing (unaffected by the 2s completed→idle decay) | A ↑ collapse control area is reserved at the top, with the body starting below it; permission / AskUser / completion summary cards; when expanded manually, shows current session details (state / cwd / latest prompt / latest reply, elapsed time refreshed every second); no separate close button anymore | Clicking ↓ in collapsed, or permission-prompt / ask-user / completed occurring |
-| **fullBubble** | Adapts to the bubble content | Embeds the active bubble content directly beneath the notch (experimental, contained only in `NotchView.swift`) | Internal use |
 
 #### 3.2.2 Anchoring and Motion
 
@@ -122,7 +121,7 @@ Visual presentation of each state:
 
 - Macs without `safeAreaInsets.top > 0` → enable `FallbackTopBarWindow`:
   - A 184×26 black strip floats at the top center of the screen
-  - Same three-state capabilities as the notch bar
+  - Same collapsed / expanded states as the notch bar
   - Off by default; can be turned on in Preferences (to avoid covering the menu bar)
 - Users can also force "pet only, no top bar" in Preferences.
 

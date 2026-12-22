@@ -233,7 +233,7 @@ flowchart LR
 
 - `NotchDetector` — determines the hardware model via `NSScreen.auxiliaryTopLeftArea / safeAreaInsets`
 - `NotchWindow: NSPanel` — a borderless window docked to the notch area; visibility is controlled by `UserDefaults notch.enabled`; on models without a notch with `UserDefaults notch.fallbackBarEnabled = true`, it falls back to a thin top bar (the same `NotchWindow`; there is no longer a separate `FallbackTopBarWindow` class)
-- `NotchView` (SwiftUI) — three states: collapsed / expanded / fullBubble
+- `NotchView` (SwiftUI) — two states: collapsed / expanded
 
 ### 5.5 Panel/ (preferences panel)
 
@@ -970,7 +970,7 @@ Both are left for evaluation in later versions. The v0.1 boundary is clear:
 - [x] Built-in Hopi theme (8 state animations with 21 or 28 frames; sprite sheets sliced by `scripts/build-pet-animation.py`)
 - [x] Single global PetInstance + SwiftUI frame animation + aggregated state switching
 - [x] SessionBubble rendering: **vertical stack pinned above the pet's head + ScrollView**, cwd / title / state / stateDurationPhrase, leader highlight, automatic expansion for Permission / AskUser / ExitPlanMode
-- [x] NotchWindow three states + fallback top bar on models without a notch (`notch.fallbackBarEnabled`)
+- [x] NotchWindow collapsed / expanded states + fallback top bar on models without a notch (`notch.fallbackBarEnabled`)
 - [x] **PermissionRequest bubble decisions**: Allow / Deny / Ask (synchronous reply over the hook socket)
 - [x] **AskUserQuestion bubble answers**: option buttons + custom text + multiSelect set (hook reply carries `updatedInput.answers`)
 - [x] **ExitPlanMode bubble plan-approval**: plan markdown display + Approve / keep planning (custom feedback as the deny reason)
