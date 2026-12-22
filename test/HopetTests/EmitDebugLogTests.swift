@@ -49,21 +49,8 @@ final class EmitDebugLogTests: XCTestCase {
 
     private var logsDir: URL { home.appendingPathComponent(".hopet/logs") }
 
-    // The binary sits next to the test bundle in the SwiftPM build products directory.
     private func runEmit(environment: [String: String]) throws {
-        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
-        let process = Process()
-        process.executableURL = products.appendingPathComponent("hopet-emit")
-        process.arguments = ["--tool", "claude-code", "--event", "session_start"]
-        process.environment = ["HOME": home.path].merging(environment) { _, new in new }
-        let stdin = Pipe()
-        process.standardInput = stdin
-        process.standardOutput = Pipe()
-        process.standardError = Pipe()
-        try process.run()
-        stdin.fileHandleForWriting.write(Data(#"{"session_id":"test-session","prompt":"secret"}"#.utf8))
-        try stdin.fileHandleForWriting.close()
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0)
+        try EmitProcess.run(home: home, payload: Data(#"{"session_id":"test-session","prompt":"secret"}"#.utf8),
+                            environment: environment)
     }
 }
