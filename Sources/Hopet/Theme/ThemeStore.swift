@@ -37,7 +37,7 @@ public final class ThemeStore: ObservableObject {
     public var activeTheme: ThemePackage { theme(activeThemeId) }
 
     /// Rescans `~/.hopet/themes/`: built-in themes + successfully parsed user themes.
-    /// In this phase (A) only built-in themes are listed; user theme scanning lands in phase D (preferences.md §5.3).
+    /// See preferences.md §5.2.
     /// Also: if the current `activeThemeId` points to a theme that no longer exists, fall back to `hopi.default`.
     public func reload() {
         let userThemes = UserThemeStore.scan()

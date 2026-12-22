@@ -9,13 +9,9 @@ public enum SessionStateMachine {
         case (_, .sessionStart):
             return .idle
 
-        // user_prompt: idle / errorInterrupted / askUser can all enter responding
+        // user_prompt: any state enters responding; this is how errorInterrupted clears
         case (_, .userPrompt):
             return .responding
-
-        // thinking_start: only responding escalates to thinking
-        case (.responding, .thinkingStart):
-            return .thinking
 
         // pre_tool_use: responding / thinking → toolUse
         case (.responding, .preToolUse), (.thinking, .preToolUse), (.idle, .preToolUse):
@@ -48,9 +44,12 @@ public enum SessionStateMachine {
             return .responding
 
         // .error comes from PostToolUseFailure, which covers routine non-zero exit codes from grep / head / ls,
-        // so it no longer maps to .errorInterrupted - otherwise users would see the seal turn red in every normal session. EventRouter
-        // still uses .error to call cancelPending and clear pending bubbles, but the state machine doesn't transition. `.errorInterrupted` is kept
-        // as a type value for future event sources that truly need "session-level error" semantics (none today).
+        // so it doesn't map to .errorInterrupted - otherwise users would see the seal turn red in every normal session. EventRouter
+        // still uses .error to call cancelPending and clear pending bubbles, but the state machine doesn't transition.
+
+        // stop_failure: an API error (rate limit, auth, billing) ended the turn, so the session failed whatever it was doing
+        case (_, .stopFailure):
+            return .errorInterrupted
 
         // stop: any active state enters completed
         case (.responding, .stop),

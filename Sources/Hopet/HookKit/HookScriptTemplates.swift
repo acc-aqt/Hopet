@@ -1,6 +1,6 @@
 import Foundation
 
-/// Hook registrations as given in architecture doc §8.4.2. All paths go through ~/.hopet/bin/hopet-emit.
+/// Owns the hook registrations; routing rationale in architecture.md §8.4.2. All paths go through ~/.hopet/bin/hopet-emit.
 enum HookScriptTemplates {
     /// All entries Hopet injects into the `hooks` dictionary of ~/.claude/settings.json.
     /// Each key maps to a list of [{ "hooks": [{ "type": "command", "command": "..." }] }].
@@ -38,7 +38,7 @@ enum HookScriptTemplates {
                 entry("\(emitPath) --tool claude-code --event stop")
             ],
             "StopFailure": [
-                entry("\(emitPath) --tool claude-code --event error")
+                entry("\(emitPath) --tool claude-code --event stop_failure")
             ]
         ]
     }

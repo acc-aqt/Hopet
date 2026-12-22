@@ -242,13 +242,13 @@ public final class EventRouter {
 
     private func handleStateEvent(_ event: StateEvent) {
         // If the session doesn't exist (started externally + SessionStart skipped), create it on demand.
-        // Only "start of flow" events (user_prompt / pre_tool_use / permission_ask / ask_user / thinking_start)
-        // may cold-create a session; others (stop / error / post_tool_use / ask_user_resolved / session_end)
+        // Only "start of flow" events (user_prompt / pre_tool_use / permission_ask / ask_user)
+        // may cold-create a session; others (stop / stop_failure / error / post_tool_use / ask_user_resolved / session_end)
         // without a preceding pair are most likely late frames / manual emits / pollution - creating a session from nothing and immediately
         // going .completed/.idle would just show the user a baffling "zombie bubble". Such events are silently dropped when the session doesn't exist.
         if registry.session(event.sessionId) == nil {
             switch event.event {
-            case .sessionStart, .userPrompt, .preToolUse, .permissionAsk, .askUser, .thinkingStart:
+            case .sessionStart, .userPrompt, .preToolUse, .permissionAsk, .askUser:
                 break
             default:
                 HopetLog.trace("skip",
@@ -315,10 +315,11 @@ public final class EventRouter {
         // Signals that an external party (terminal UI / Claude itself) has handled the pending decision:
         // - postToolUse: the tool for the last PermissionRequest actually ran (user allowed in the terminal).
         // - error: the tool failed (including the user denying / cancelling in the terminal).
+        // - stopFailure: an API error ended the turn, so nothing is waiting for an answer anymore.
         // - askUserResolved: AskUserQuestion has been answered (on either side).
-        // In all three cases clear the pending decision from the bubble so it doesn't linger as a "fake-alive" button.
+        // In all of these cases clear the pending decision from the bubble so it doesn't linger as a "fake-alive" button.
         switch event.event {
-        case .postToolUse, .error, .askUserResolved:
+        case .postToolUse, .error, .stopFailure, .askUserResolved:
             permissionPrompter.cancelPending(sessionId: event.sessionId)
         default:
             break

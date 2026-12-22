@@ -13,7 +13,7 @@ public enum NotchDetector {
         /// Collapsed state: starts at the screen's top edge with a notch; sits below the menu bar without one.
         public let topBarRect: CGRect
         /// Maximum area of the expanded state: extends down from the screen top with a notch, from below the menu bar without one.
-        /// The actual height wraps the measured content and never exceeds this rect's height.
+        /// NotchView.expandedHeight picks the actual height, which never exceeds this rect's height.
         public let expandedRect: CGRect
     }
 

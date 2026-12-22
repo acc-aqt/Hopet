@@ -133,7 +133,7 @@ private struct ThemeRow: View {
     }
 }
 
-/// Theme preview tile: renders the first frame of the idle animation (falls back by PetState priority when idle is missing).
+/// Theme preview tile: plays the idle animation (falls back by PetState priority when idle is missing).
 private struct ThemePreviewTile: View {
     @Environment(\.colorScheme) private var colorScheme
     let theme: ThemePackage
@@ -423,7 +423,7 @@ private struct ThemeImportHelpContent: View {
 
             Text("GIF requirements")
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            Text("Real GIF format (not just a renamed file) with at least one frame. Files with non-GIF content or unrecognized names are reported in the import panel.")
+            Text("Use real GIF files with at least one frame. Hopet does not detect other image formats renamed to .gif: they are accepted but may not animate. GIFs with unrecognized names are reported in the import panel.")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

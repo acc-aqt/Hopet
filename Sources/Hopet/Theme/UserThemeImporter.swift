@@ -60,7 +60,7 @@ public enum UserThemeImporter {
     }
 
     private static func validateGIF(_ url: URL, state: PetState) throws {
-        // UTI check: prevents bypassing by renaming a file to .gif.
+        // The type comes from the file extension, so this does not catch another image format renamed to .gif.
         if let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType,
            type != .gif, !type.conforms(to: .gif) {
             throw ImportError.invalidGIF(state, "not a GIF (uti=\(type.identifier))")
@@ -118,7 +118,7 @@ public enum UserThemeImporter {
         public let missing: [PetState]
         /// When a Codex pet is detected the GIF slots are not filled; the import keeps the original PNG / WebP atlas as-is.
         public let codexPet: CodexPetPackage?
-        /// Info about skipped/warned files, e.g. unrecognized file names, extensions other than .gif, multiple candidates for one state.
+        /// Info about skipped/warned files, e.g. GIFs with unrecognized names, multiple candidates for one state.
         public let issues: [String]
         /// Only set when unzipping: the caller cleans it up when the sheet closes (on cancel, clean up the temp directory promptly).
         public let temporaryRoot: URL?
@@ -157,7 +157,7 @@ public enum UserThemeImporter {
                 gifs: [:],
                 missing: [],
                 codexPet: codexPet,
-                issues: ["Recognized Codex pet: \(codexPet.manifest.displayName). Its 9 animation rows will be mapped to Hopet states."],
+                issues: ["Recognized Codex pet: \(codexPet.manifest.displayName). 8 of its 9 standard animation rows are mapped to Hopet states; run-left is not used."],
                 temporaryRoot: tempRoot
             )
             scanSucceeded = true

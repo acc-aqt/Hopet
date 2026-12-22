@@ -47,7 +47,7 @@ public final class NotchWindowController {
         guard window == nil else { return }
         guard let layout = NotchDetector.detect() else { return }
 
-        // Machines without a notch: the fallback top bar is hidden by default to avoid covering the menu bar.
+        // Machines without a notch: the fallback top bar is hidden by default because it can cover other windows.
         // It only shows after the user turns on notch.fallbackBarEnabled in the Notch preferences.
         if !layout.hasNotch {
             let fallback = UserDefaults.standard.object(forKey: "notch.fallbackBarEnabled") as? Bool ?? false

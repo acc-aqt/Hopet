@@ -64,7 +64,7 @@ public final class SessionRegistry: ObservableObject {
         mutations.send(.fieldsUpdated(sessionId: sessionId))
     }
 
-    /// Active sessions of the same tool. `EventRouter.pruneStaleSiblings` etc. still judge "dead sessions in the same terminal" per tool.
+    /// Active sessions of the same tool. `EventRouter.pruneStaleSiblings` etc. judge "dead sessions in the same directory" per tool.
     public func activeSessions(of tool: AITool) -> [Session] {
         sessions.values.filter { $0.tool == tool }
     }

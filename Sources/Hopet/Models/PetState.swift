@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// Pet state for a single session or after aggregation. rawValue maps 1:1 to animation keys in manifest.json.
+/// Pet state for a single session or after aggregation. rawValue is also the GIF file name in user themes.
 public enum PetState: String, Codable, CaseIterable, Hashable, Sendable {
     case idle
     case thinking
@@ -58,8 +58,7 @@ public enum PetState: String, Codable, CaseIterable, Hashable, Sendable {
     public var badgeText: String { "\(glyph) \(badgeLabel)" }
 
     /// Whether this is an in-progress state "driven by the user/tool". idle / completed / errorInterrupted are terminal/static.
-    /// Single source of truth for three uses: EventRouter's auto-sweep of dead sessions, the wording branch of Session.stateDurationPhrase,
-    /// and toggling the time-prefix icon in collapsed bubbles.
+    /// Decides the wording of Session.stateDurationPhrase.
     public var isRunning: Bool {
         switch self {
         case .thinking, .responding, .toolUse, .askUser, .permissionPrompt: return true
@@ -67,7 +66,7 @@ public enum PetState: String, Codable, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// Notch bar text (feature.md §3.1).
+    /// Notch bar text. See features.md §3.1.
     public var notchCaption: String {
         switch self {
         case .idle:             return "Idle"
@@ -81,7 +80,7 @@ public enum PetState: String, Codable, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// State color (features.md §3.1 color mapping).
+    /// State color. See features.md §3.1.
     /// 8-bit pixel style: saturation pushed close to primary colors so the status square at the bubble's top left, the permission shield and button tints
     /// "pop" on the white pixel shell. idle / errorInterrupted stay neutral gray to avoid stealing attention.
     public var accentColor: Color {

@@ -42,7 +42,7 @@ public func currentExpandReason(
     return nil
 }
 
-/// Dynamic Island SwiftUI view. `collapsed` is a 28pt top bar; `expanded` is a drop-down card occupying layout.expandedRect.
+/// Dynamic Island SwiftUI view. `collapsed` is a top bar the size of layout.topBarRect; `expanded` is a drop-down card occupying layout.expandedRect.
 /// Window size changes are reported to NotchWindowController via `onPresentationChange`.
 public struct NotchView: View {
     @ObservedObject var registry: SessionRegistry

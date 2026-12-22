@@ -8,7 +8,7 @@ All domain docs live under `DevDocs/` (see `AGENTS.md` §1 and §5): this repo d
 
 - **`DevDocs/GLOSSARY.md`**: the project glossary.
 - **`DevDocs/adr/`**: read ADRs that touch the area you're about to work in.
-- **`DevDocs/architecture.md`, `DevDocs/hooks-and-priority.md`, `DevDocs/features.md`, `DevDocs/preferences.md`**: the source of truth for the state machine, aggregator, priority rules and hook protocol. Read the sections relevant to your task.
+- **`DevDocs/architecture.md`, `DevDocs/hooks-and-priority.md`, `DevDocs/features.md`, `DevDocs/preferences.md`**: the reasoning behind the state machine, aggregator, priority rules and hook protocol. The facts themselves are owned by code (`DevDocs/hooks-and-priority.md` §4). Read the sections relevant to your task.
 
 If the glossary or ADR directory doesn't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved, at the paths above.
 

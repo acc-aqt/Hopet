@@ -70,8 +70,7 @@ Aider, etc.).
   `ask-user`, `completed`, and `error-interrupted`
 - **Multi-session aggregation** — every active session feeds into a single
   pet, and the pet always reflects the highest-priority state across all
-  of them (AskUser > Permission > Error > Tool > Thinking > Responding >
-  Completed > Idle)
+  of them ([how states rank](./DevDocs/hooks-and-priority.md#2-petstate-priority))
 - **Leader highlight** — the session driving the current pet state is
   visually distinguished, so the answer to "which one is asking?" is
   always one glance away
@@ -98,25 +97,29 @@ Aider, etc.).
   focus, joins every Space, and stays out of `⌘Tab` cycling
 - **Sprite animations** driven by the active theme — eight bundled
   animations for the Hopi theme
-- **Drag-to-move**, kept within the visible area of the current screen
+- **Drag-to-move** — drop the pet anywhere on any display; it stays
+  within the visible area and returns to the same position on the next
+  launch
 - **Inline interaction bubbles** — permission prompts expand into an
-  Allow / Deny / Defer-to-terminal card; AskUserQuestion expands into a
+  Deny / Handoff / Allow card (Handoff returns the request to the
+  terminal); AskUserQuestion expands into a
   per-question answer card with options plus a free-text fallback
 
 ### Dynamic Notch / top status bar
 
 - **Dynamic Notch, enabled by default on notched MacBooks** — a compact
   status capsule follows the highest-priority session and reports states
-  such as `Idle`, `Responding…`, `Thinking…`, `Running tool…`,
+  such as `Idle`, `Responding…`, `Thinking deeply…`, `Running tool…`,
   `Permission needed`, and `Waiting for your answer`
-- **Expandable interaction** — click the capsule, or let a permission
-  request, AskUserQuestion, or completion summary expand it into cards
+- **Expandable interaction** — hover over the capsule and click **↓** to
+  see session details; a permission request, AskUserQuestion, or
+  completion summary expands it into a card on its own
 - **Resolve requests in place** — permission requests, AskUserQuestion,
   and plan approvals can be handled from the notch; responses travel back
   through the hook socket to the agent
 - **Fallback for Macs without a notch** — optionally show the same status
-  bar at the top center of the display; it is off by default to avoid
-  covering the menu bar
+  bar at the top center of the display; it is off by default because it
+  sits below the menu bar, where it can cover other windows
 - **Controls** — toggle **Show notch bar** in **Overview → Display** or
   **Behavior → Notch**. On a non-notched display, also enable **Show top
   bar on non-notch displays**.
@@ -126,7 +129,9 @@ Aider, etc.).
 - **Built-in Hopi theme** — eight pixel-art seal animations bundled in the
   app
 - **GIF theme import** — give the theme a name and provide eight GIFs (one
-  per `PetState`); file format and animation frames are validated on import
+  per `PetState`). The import checks the `.gif` extension and that each
+  file opens as an image; it does not detect another image format
+  renamed to `.gif`
 - **Direct Codex pet import** — select a Codex pet folder / ZIP archive
   containing `pet.json` and `spritesheet.png` or `spritesheet.webp`. Both
   v1 (8×9) and current v2 (8×11) sheets are supported; format, dimensions,
@@ -158,7 +163,7 @@ non-notch displays** as well to show the fallback bar.
 ## Showcase
 
 The Hopi theme covers all eight `PetState` values. Each GIF below is the
-exact animation shipped with the app, in priority order.
+exact animation shipped with the app.
 
 <table width="100%">
   <tr>
@@ -198,8 +203,10 @@ below) on any Mac running macOS 14 or later.
 
 On first launch the app installs its Claude Code hooks and copies the
 `hopet-emit` helper to `~/.hopet/bin/`. The merge is non-destructive
-— existing hooks in `~/.claude/settings.json` are preserved. Subsequent
-launches skip the step if the hooks are already in place.
+— existing hooks in `~/.claude/settings.json` are preserved. Every
+later launch copies the current `hopet-emit` again and replaces Hopet
+hooks from an older version; if the hooks are up to date,
+`settings.json` is not touched.
 
 The **Hooks** tab in Preferences has a single listener toggle that
 soft-mutes Claude Code events without touching the hook files (events
@@ -249,15 +256,14 @@ right-click the app → **Open**, or run
 
 ## Architecture & protocol
 
-These documents date from the v0.1 design phase. Where they disagree
-with the code, the code is correct; aligning them is tracked in this
-fork's issues.
+These documents explain why Hopet works the way it does. The code owns
+the facts: where a document disagrees with the code, the code is
+correct.
 
-- [DevDocs/architecture.md](./DevDocs/architecture.md) — the original
-  v0.1 design: module layout, data model, session state machine, IPC
-  framing, and storage layout
-- [DevDocs/features.md](./DevDocs/features.md) — the v0.1 feature
-  specification, including features that were planned but not built
+- [DevDocs/architecture.md](./DevDocs/architecture.md) — module layout,
+  data model, session state machine, IPC framing, and storage layout
+- [DevDocs/features.md](./DevDocs/features.md) — the feature
+  specification, including features that are planned but not built
 - [DevDocs/hooks-and-priority.md](./DevDocs/hooks-and-priority.md) — the
   Claude Code hook events Hopet subscribes to, `PetState` priority, and
   the multi-session aggregation rules

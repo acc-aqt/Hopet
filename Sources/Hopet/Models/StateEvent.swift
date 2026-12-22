@@ -1,21 +1,21 @@
 import Foundation
 
-/// IPC protocol event types, mapping 1:1 to hooks-and-priority.md §1.1.
+/// IPC protocol event types. Which hook sends which: hooks-and-priority.md §1.
 public enum EventKind: String, Codable, Sendable {
     case sessionStart    = "session_start"
     case sessionEnd      = "session_end"
     case userPrompt      = "user_prompt"
     case preToolUse      = "pre_tool_use"
     case postToolUse     = "post_tool_use"
-    case thinkingStart   = "thinking_start"
     case permissionAsk   = "permission_ask"
     case askUser         = "ask_user"
     case askUserResolved = "ask_user_resolved"
     case stop            = "stop"
+    case stopFailure     = "stop_failure"
     case error           = "error"
 }
 
-/// One-way payload from hopet-emit → hopetd.sock. schema = 1.
+/// Request frame from hopet-emit → hopetd.sock. schema = 1.
 /// `requestId` only appears on events that need the server to write back a decision (v0.1: permission_ask).
 public struct StateEvent: Codable, Sendable {
     public let schema: Int
@@ -30,7 +30,7 @@ public struct StateEvent: Codable, Sendable {
     public let payload: [String: AnyCodable]?
     public let requestId: String?
     /// Detected on the hopet-emit side from signals in the hook payload such as agent_id / subagent_id / parent_session_id.
-    /// Hopet skips the registry on receipt; no bubble is created or shown.
+    /// EventRouter drops such state events and reroutes synchronous requests to the main session (architecture.md §7.4).
     public let isSubagent: Bool?
 
     public init(
