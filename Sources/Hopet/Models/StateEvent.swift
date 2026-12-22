@@ -66,6 +66,7 @@ public struct StateEvent: Codable, Sendable {
 /// - Regular permission: `decision = "allow" | "deny" | "ask"`, no `updatedInput`.
 /// - AskUserQuestion: `decision = "allow"` + `updatedInput` (with `answers`);
 ///   hopet-emit places it into Claude's expected `hookSpecificOutput.decision.updatedInput`.
+///   cancelling the card sends `decision = "ask"`.
 public struct PermissionResponse: Codable, Sendable {
     public let schema: Int
     public let requestId: String

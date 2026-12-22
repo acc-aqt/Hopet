@@ -212,6 +212,7 @@ Works across all hosts — iTerm / Apple Terminal / VS Code / Cursor embedded te
    ```
 
 5. Claude reruns the AskUserQuestion tool with `updatedInput`; the tool recognizes the `answers` field and returns it directly as the result
+6. Cancelling the card instead (the bubble's close button or the notch's **Return to Terminal**) is a handoff, not a deny: as with the permission card's **Handoff** (§3.4.1), `{}` is returned, Claude falls back to its own AskUserQuestion prompt, and the answer typed there is used
 
 The pet animation switches to the `ask-user` state in sync. **This path also works across all hosts** — it does not depend on PTY injection or terminal automation.
 
