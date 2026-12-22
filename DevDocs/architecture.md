@@ -19,12 +19,12 @@ The shipped capabilities are listed in the [README](../README.md#features), whic
 - No cloud sync, account system, or theme store.
 - No Windows / Linux ports.
 - No built-in voice, TTS, or LLM inference.
-- Does not replace the AI tools' terminal UI; it is only an "expression layer".
+- Does not replace the Claude Code terminal UI; it is only an "expression layer".
 
 ### 1.4 Audience
 
 - Developers and contributors of the Hopet project.
-- Integrators who need to understand the hooks protocol to connect new AI tools.
+- Developers who need to understand the hook protocol, for example to connect another AI tool (§12.1).
 - Designers who need to understand the theme specification to create custom themes.
 
 ---
@@ -33,15 +33,15 @@ The shipped capabilities are listed in the [README](../README.md#features), whic
 
 | Term | Meaning |
 | --- | --- |
-| **Hopet.app** | The user-facing main app, providing pet rendering, the management panel, and the notch bar UI. |
-| **HopetCore** | The daemon subsystem built into the app's main process, responsible for IPC, the session state machine, and event dispatch. |
-| **Session** | An active AI CLI session (one running instance of Claude Code), uniquely identified by `sessionId`. |
-| **PetInstance** | The single global pet rendering instance. Its state is aggregated from all active sessions across all AI tools. |
-| **SessionBubble** | A session bubble placed around the pet, bound 1:1 to a Session, carrying metadata such as cwd / title / state duration. |
-| **ThemePackage** | A theme package, containing animation resources and manifest.json. |
-| **Hook script** | A shell script the AI tool invokes at state transition points to push events to HopetCore. |
-| **IPC Socket** | The Unix Domain Socket exposed by HopetCore, through which hooks deliver events. |
-| **StateEvent** | A single state transition event in JSON format, containing sessionId, the new state, payload, etc. |
+| **Hopet.app** | The user-facing main app, providing pet rendering, the preferences panel, and the notch bar UI. |
+| **Daemon layer** | The part of the app process that receives events and keeps session state: `IPC/`, `Core/` and `PermissionPrompter`. It is not a separate process or module. |
+| **Session** | An active Claude Code session (one running instance), uniquely identified by `sessionId`. |
+| **PetInstance** | The single global pet. Its state is aggregated from all active sessions. |
+| **SessionBubble** | A bubble stacked above the pet, bound 1:1 to a Session, showing its directory, title, state and state duration. |
+| **ThemePackage** | A theme at runtime: one animation per `PetState` plus metadata. |
+| **Hook command** | The `hopet-emit` command line that Claude Code runs at lifecycle points to push events to Hopet. |
+| **IPC Socket** | The Unix Domain Socket the app listens on, through which hooks deliver events. |
+| **StateEvent** | One hook event in JSON format: `sessionId`, event kind, payload, etc. It carries what happened, not the new state; the state machine derives that. |
 | **Notch Bar** | The notch bar UI: an information strip that docks to the notch area and expands. |
 
 ---
@@ -53,48 +53,50 @@ The shipped capabilities are listed in the [README](../README.md#features), whic
 ```mermaid
 flowchart TD
     subgraph L1["① Ingress layer"]
-        CC["Claude Code hooks"]
-        MCP["Future: custom MCP"]
+        CC["Claude Code hooks"] --> HE["hopet-emit"]
     end
-    subgraph L2["② Daemon layer HopetCore"]
+    subgraph L2["② Daemon layer"]
         SS["SocketServer"] --> ER["EventRouter"]
+        ER --> SM["SessionStateMachine"]
         ER --> SR["SessionRegistry"]
-        SR --> SM["StateMachine"]
-        SM --> PS["PersistentStore"]
+        ER --> PP["PermissionPrompter"]
+        PP --> SR
+        SR --> PA["PetAggregator"]
+        PA --> SR
     end
     subgraph L3["③ Presentation layer"]
-        NB["NotchBar"]
-        PT["PetStage (SpriteKit)"]
-        BI["BubbleInput"]
-        PN["Panel"]
+        PT["PetStageView"]
+        NB["NotchView"]
+        PN["PreferencesView"]
     end
     subgraph L4["④ Theme layer"]
-        TL["ThemeLoader"] --> TC["ThemeCache"]
-        TC --> SA["SpriteAtlas"]
-        SA --> AC["AnimationCatalog"]
+        TS["ThemeStore"] --> TP["ThemePackage"]
     end
-    CC -->|JSON over Unix Socket| SS
-    CX -->|JSON over Unix Socket| SS
-    MCP -->|JSON over Unix Socket| SS
-    SM -->|Combine Publishers| L3
-    L3 --> L4
+    HE <-->|"JSON frames over Unix socket"| SS
+    SR -->|"@Published"| L3
+    PT -->|"decisions, via InputCoordinator"| PP
+    NB -->|"decisions, via InputCoordinator"| PP
+    PT --> TS
+    PN --> TS
 ```
 
 ### 3.2 Data Flow (a typical event)
 
 1. The user sends a message to Claude Code in the terminal.
-2. Claude Code fires the `UserPromptSubmit` hook → invokes `~/.hopet/bin/hopet-emit --tool claude-code --event user_prompt` (see §8.4).
-3. `hopet-emit` parses the stdin payload and writes a normalized JSON event to `$HOME/.hopet/run/hopetd.sock`.
-4. **HopetCore.SocketServer** unpacks it → **EventRouter** locates the Session by `sessionId` → **StateMachine** moves the state to `responding`.
-5. The state change is pushed to subscribers through a Combine `Publisher`.
-6. **PetStage** switches to the responding animation; **NotchBar** updates its text to "Claude is thinking...".
-7. When Claude finishes replying and fires the `Stop` hook, the same pipeline repeats and the state goes to `completed` → after 2 seconds it returns to `idle`.
+2. Claude Code fires the `UserPromptSubmit` hook, which runs `~/.hopet/bin/hopet-emit --tool claude-code --event user_prompt` (see §8.4).
+3. `hopet-emit` parses the stdin payload and writes a normalized JSON event to `~/.hopet/run/hopetd.sock`.
+4. `SocketServer` reads the frame and hands it to `EventRouter`, which finds or creates the Session by `sessionId`, asks `SessionStateMachine` for the next state and stores `responding` in `SessionRegistry`.
+5. The registry broadcasts the change; `PetAggregator` recomputes the pet state (§7.5).
+6. `PetStageView` switches to the responding animation and `NotchView` updates its caption (`PetState.notchCaption`).
+7. When Claude finishes replying and fires the `Stop` hook, the same pipeline moves the state to `completed`; about 2 seconds later it returns to `idle`.
+
+Permission requests and AskUserQuestion use the same path, but the connection stays open until the user decides (§8.2).
 
 ### 3.3 Process Model
 
 - **Single process**: Hopet.app is a macOS app bundle; all subsystems run in the same process.
-- **No background launchd**: v0.1 does not register a LaunchAgent; the service stops when the user quits the app. Launching at system startup is done through the standard "Login Items".
-- **Child processes**: none in v0.1; hopet-emit is an independent, short-lived process spawned by hooks and is not managed by Hopet.
+- **No background launchd**: v0.1 does not register a LaunchAgent; the service stops when the user quits the app. Users who want it at startup can add it to the system's Login Items.
+- **Child processes**: only `/usr/bin/ditto`, while importing a `.zip` theme. `hopet-emit` is an independent, short-lived process started by Claude Code and is not managed by Hopet; it may itself run `/bin/ps` to find the session's tty.
 
 ---
 
@@ -106,41 +108,39 @@ flowchart TD
 | --- | --- | --- |
 | App entry / preferences panel / pet bubbles | **SwiftUI** (macOS 14+) | Declarative, compositional UI; the pixel-art look is provided consistently by the custom-drawn components in `Theme/PixelChrome.swift` / `Theme/PixelControls.swift`. |
 | Frame-by-frame pet rendering | **SwiftUI `Image` frame sequence + `TimelineView`** | The built-in Hopi theme is sliced into 7×N PNG frames by `scripts/build-pet-animation.py`; GIF user themes are decoded with `ImageIO`, preserving variable frame delays; Codex pets decode v1 1536×1872 or v2 1536×2288 PNG / WebP sprite sheets directly with `ImageIO`, cropping only the contiguous visible standard frames from left to right to avoid playing transparent trailing cells. **No dependency on SpriteKit / SKView** — frame sequences + pixel-art rendering make no use of its feature set, and it would add SKScene lifecycle and hit-test complexity with transparent NSPanel windows. |
-| Notch bar / pet window | **AppKit** (`NSPanel`, `NSWindow`) + embedded SwiftUI | Needs `.nonactivatingPanel`, custom window levels, and cross-Space behavior, which SwiftUI scenes cannot provide. |
+| Notch bar / pet window / menu bar | **AppKit** (`NSPanel`, `NSStatusItem`) + embedded SwiftUI | Needs `.nonactivatingPanel`, custom window levels, and cross-Space behavior, which SwiftUI scenes cannot provide. |
 | IPC | BSD sockets (`AF_UNIX`) | No third-party dependencies; avoids Network.framework compatibility issues with Unix paths (see `SocketServer.swift`). |
 | Concurrency | **Swift Concurrency** + **Combine** for state broadcasting | Core components such as `SessionRegistry` / `PetAggregator` are marked `@MainActor`; UI subscriptions use Combine `PassthroughSubject` / `@Published`. |
-| Persistence | `JSONEncoder` + files | Only `~/.hopet/config.json` (preferences) and `~/.hopet/themes/<id>/manifest.json` (user theme metadata). Session state is not persisted (see §7.3). |
-| Theme archives | System `/usr/bin/ditto` (Process) | Invoked when automatically scanning user theme `.zip` files, avoiding a third-party SPM dependency. On macOS, `ditto -x -k` has more reliable zip compatibility than `/usr/bin/unzip` and handles macOS app packaging conventions (including `__MACOSX` resource forks). |
-| Command-line arguments (hopet-emit / future hopet CLI companion) | Hand-written flag parsing (`Sources/hopet-emit/main.swift`) | The binary should be as small as possible with zero dependencies (every hook firing does a fork-exec), so swift-argument-parser is unnecessary. |
+| Persistence | `JSONEncoder` + files, `UserDefaults` | `~/.hopet/config.json` and `UserDefaults` hold preferences ([preferences.md §4.3](./preferences.md#43-preference-keys)), `~/.hopet/themes/<id>/` holds user themes. Session state is not persisted (see §7.3). |
+| Theme archives | System `/usr/bin/ditto` (Process) | Invoked when automatically scanning user theme `.zip` files, avoiding a third-party SPM dependency. On macOS, `ditto -x -k` has more reliable zip compatibility than `/usr/bin/unzip`; the importer skips leftover `__MACOSX` folders. |
+| Command-line arguments (`hopet-emit`) | Hand-written flag parsing (`Sources/hopet-emit/main.swift`) | The binary should be as small as possible with zero dependencies (every hook firing does a fork-exec), so swift-argument-parser is unnecessary. |
 
 ### 4.2 Minimum System Requirements
 
 - **macOS 14.0 Sonoma** or later.
-  - SwiftUI `MenuBarExtra` is stable; `NSPanel` Stage Manager behavior is mature.
-  - Starting with Sonoma, the Dynamic Notch related APIs (via `NSScreen.safeAreaInsets`) are stable and usable.
+  - The SwiftUI views use the two-parameter `onChange(of:)`, which needs macOS 14.
+  - The notch is detected through `NSScreen.safeAreaInsets` and the `auxiliaryTop*Area` properties.
 - **Apple Silicon first**, while remaining compatible with Intel (no Neural Engine dependency).
 
 ### 4.3 Build and Release
 
-- **Xcode 15+**, SwiftPM manages third-party dependencies.
-- **Code signing**: no Apple Developer ID is requested; CI artifacts are only ad-hoc signed (`codesign -s -`). As an open-source project, it does not go through notarization.
-- **Distribution format**: `.dmg` published on GitHub Releases.
-- **Gatekeeper restrictions**: un-notarized apps are blocked by Gatekeeper by default on macOS 14+. The README must clearly tell users the two ways to open the app:
-  1. Run `xattr -dr com.apple.quarantine /Applications/Hopet.app` in the terminal
-  2. Or try opening it first (after it is blocked), then go to "System Settings → Privacy & Security" and click "Open Anyway"
-- **Homebrew distribution**: from v0.2+, possibly maintain our own tap (`brew install --cask <user>/hopet/hopet`) as circumstances allow. **No commitment to getting into the official Homebrew cask repository** — the official cask acceptance rules for unsigned apps keep changing, and acceptance depends on the signing/notarization status at that time.
-- **Known limitation (documented in the README; a first-run page is planned in [features.md §8.1](./features.md#81-onboarding-pages-planned-for-v02))**: with unsigned builds, TCC (Transparency, Consent and Control, the macOS permission database) forgets authorizations after each upgrade, and users must re-enable Accessibility / Automation / Notifications.
-- **Auto-update** (v0.2+): Sparkle 2 (note: the Sparkle update flow for unsigned apps requires additional EdDSA signing configuration instead of code signing).
+- **Toolchain**: Swift 5.10+ with SwiftPM; the Command Line Tools are enough. A universal binary needs a full Xcode install.
+- **Packaging**: `scripts/build-release.sh` builds `dist/Hopet.app` and a `.dmg`. CI only builds and tests; it produces no artifacts, and no release is published yet (see the [README](../README.md#install)).
+- **Code signing**: no Apple Developer ID; the script signs ad hoc (`codesign --sign -`) and the app is not notarized. Gatekeeper therefore blocks the first launch; the workaround is in the [README](../README.md#build-from-source).
+- **Homebrew distribution** (v0.2+, not implemented): possibly maintain our own tap (`brew install --cask <user>/hopet/hopet`) as circumstances allow. **No commitment to getting into the official Homebrew cask repository** — the official cask acceptance rules for unsigned apps keep changing, and acceptance depends on the signing/notarization status at that time.
+- **Auto-update** (v0.2+, not implemented): Sparkle 2 (note: the Sparkle update flow for unsigned apps requires additional EdDSA signing configuration instead of code signing).
 
 ### 4.4 Dependency List
 
-`Package.swift` still has an empty `dependencies: []`. Both Hopet and hopet-emit depend only on system frameworks (AppKit / SwiftUI / Combine / UserNotifications / ImageIO). Zip extraction uses a `/usr/bin/ditto` child process and theme previews use `ImageIO`; neither ZIPFoundation nor Sparkle is introduced — zero dependencies is a hard constraint for v0.1, and any new dependency must be justified in the PR description and approved by a human (see AGENTS.md §3).
+`dependencies: []` in `Package.swift` is intentional: Hopet and `hopet-emit` use only system frameworks and system tools. Zip extraction runs `/usr/bin/ditto` and image decoding uses ImageIO, so neither needs a package. Any new dependency must be justified in the PR description and approved by a human (see AGENTS.md §3).
 
 ---
 
 ## 5. Module Breakdown
 
-Hopet is a single SPM target, with directories layered by responsibility (see AGENTS.md §2.1). Dependencies flow top-down, in one direction. The "actual directory" names below correspond to subdirectories under `Sources/Hopet/`.
+The app is a single SPM target, with directories layered by responsibility (see AGENTS.md §2.1). The names below are subdirectories of `Sources/Hopet/`; `hopet-emit` is a separate target. The lists name the main types, not every type.
+
+The directories are a convention, not modules, so the compiler does not enforce the arrows below. Every directory may use `Models/`. `IPC/` and `Pet/` depend on each other: `EventRouter` hands synchronous requests to `PermissionPrompter`, which holds the `SocketServer.ClientChannel` until the user decides.
 
 ```mermaid
 flowchart LR
@@ -159,274 +159,164 @@ flowchart LR
     App --> Pet
     App --> Core
     App --> IPC
+    App --> Theme
+    App --> Hook
     Panel --> Core
     Panel --> Theme
+    Panel --> Hook
+    Panel --> Pet
     Notch --> Core
+    Notch --> Pet
+    Notch --> Theme
     Pet --> Core
     Pet --> Theme
+    Pet <--> IPC
     IPC --> Core
     Hook --> Core
+    Theme --> Core
     Core --> Models
-    Theme --> Models
 ```
 
 ### 5.1 Core/ (daemon core, pure logic)
 
-- `SessionRegistry` (@MainActor `ObservableObject`) — registry of all active Sessions + the single global `PetInstance`; broadcasts `added/removed/stateChanged/fieldsUpdated` through a `PassthroughSubject<Mutation, Never>`
+- `SessionRegistry` (@MainActor `ObservableObject`) — all active Sessions + the single global `PetInstance`; broadcasts fine-grained changes through `mutations`
 - `SessionStateMachine` (caseless enum) — pure function `nextState(from:event:)`
-- `PetAggregator` — subscribes to `SessionRegistry.mutations` and aggregates multiple sessions → a single pet by priority (algorithm in hooks-and-priority.md §3.2)
-- `ThinkingTimer` — scans every 500 ms and upgrades `responding` sessions that have stayed ≥ 8 s to `thinking`
-- `CompletedDecayTimer` — scans every second, switches `completed` back to `idle` after ≥ 2 s; removes a session in any state whose `lastActivityAt` is ≥ 10 min ago (a fallback for hosts such as the VS Code Claude extension that do not send `SessionEnd`)
-- `HopetConfig` (`Codable`) + `ConfigStore` (@MainActor `ObservableObject`) — source of truth for user preferences + persistence (`~/.hopet/config.json`)
-- `HopetPaths` (caseless enum) — centralized computation of `~/.hopet/{bin,run,themes,logs,config.json}`
-- `HopetLog` (caseless enum) — structured logging + `trace(tag:_:)` event stream tracing
+- `PetAggregator` — subscribes to `SessionRegistry.mutations` and aggregates multiple sessions → a single pet by priority ([hooks-and-priority.md §3.2](./hooks-and-priority.md#32-algorithm))
+- `ThinkingTimer`, `CompletedDecayTimer` — the time-based rules of §7.3
+- `HopetConfig` (`Codable`) + `ConfigStore` (@MainActor `ObservableObject`) — the preferences in `~/.hopet/config.json` and their persistence
+- `HopetPaths` (caseless enum) — all paths under `~/.hopet/`
+- `HopetLog` (caseless enum) — leveled logging to the macOS unified log + `trace` lines on stderr (§10.3.2)
 
-> Session state is not persisted (no `PersistentStore`). A restart loses all Sessions, which are cold-rebuilt from the next incoming event.
+> Session state is not persisted. A restart loses all Sessions, which are rebuilt from later events (§7.3).
 
 ### 5.2 IPC/ (event ingress)
 
-- `SocketServer` — Unix socket server built on `NWListener`
+- `SocketServer` — Unix socket server built directly on BSD sockets. Its `ClientChannel` is one open connection: it can send one reply and reports when the peer disconnects
 - `FrameCodec` — length-prefixed JSON frame encoding/decoding
-- `EventRouter` (@MainActor) — routes `StateEvent`s to `SessionRegistry`; additionally:
-  - Reroutes subagents with the same `transcript_path` → the main session
-  - `pruneStaleSiblings`: automatically cleans up dead sessions with the same cwd / same terminal host whose `lastActivityAt` is > 90 s ago
-  - `cancelPending` on terminal events such as `error` / `stop`
+- `EventRouter` (@MainActor) — applies `StateEvent`s to `SessionRegistry`; additionally:
+  - Drops events while the listener toggle is off
+  - Drops or reroutes subagent events (§7.4)
+  - Removes dead sessions of the same directory when a session starts (`pruneStaleSiblings`, §7.3)
+  - Clears pending cards that were resolved elsewhere (`PermissionPrompter.cancelPending`, §7.2)
 
 ### 5.3 Pet/ (pet and bubble rendering)
 
-- `PetWindowController` + nested `PetWindow: NSPanel` — the always-on-top, non-activating, cross-Space host window; visibility is bound by `SceneRouter` to `UserDefaults pet.visible`
+- `PetWindowController` + `PetWindow: NSPanel` — the always-on-top, non-activating, cross-Space host window, its dragging and its saved position; `SceneRouter` binds visibility to the `pet.visible` preference
 - `PetStageView` (SwiftUI) — one pet + the column of session bubbles directly above its head (**vertical stack + ScrollView**, see §12.4)
-- `PetBadgeView` — placeholder badge / animation container for the pet itself
-- `SessionBubbleView` — a single session bubble: default card / Permission decision card / AskUserQuestion answer card / ExitPlanMode card / plain question card
-- `FrameAnimationView` — dispatcher for the `FrameAnimation` enum: `.bundlePNG` goes to `BundleFrameRenderer` (PNG frame sequence inside the bundle + `TimelineView`), `.gifFile` goes to `GIFAnimationView`, `.codexPetSpriteSheet` goes to the PNG / WebP sprite sheet frame-cropping renderer
-- `GIFAnimationView` — decodes user theme GIFs with `ImageIO`, preserves variable frame delays, cache key = `(URL.path, mtime)`
-- `InputCoordinator` — serializes Allow / Deny / AskUserQuestion answers from bubbles into a `PermissionResponse` and writes it back to the pending socket
-- `PermissionPrompter` — placeholder for the old fire-and-forget notification channel (since v0.1, all Permission/AskUser flows use synchronous replies; PermissionPrompter only covers a few remaining edge branches)
+- `PetBadgeView` — the pet itself: the theme's animation for the current state, or a text badge when the theme has none
+- `SessionBubbleView` — a single session bubble: default card / permission card / AskUserQuestion answer card / ExitPlanMode card / plain question card
+- `FrameAnimationView` — picks the renderer for each `FrameAnimation` case: PNG frame sequence, GIF or Codex pet sprite sheet
+- `GIFAnimationView` — decodes user theme GIFs with `ImageIO` and preserves variable frame delays
+- `InputCoordinator` — the entry point for user actions in the bubbles and the notch. It holds no state: decisions are forwarded to `PermissionPrompter`, and ✕ removes the session
+- `PermissionPrompter` — owns the pending synchronous requests (`requestId` → open connection). It puts the request on the Session so the UI can show it, encodes the user's decision as a `PermissionResponse`, writes it back, and cleans up when the request is resolved elsewhere or `hopet-emit` disconnects
 
-> There is no SpriteKit / SKView / SKTextureAtlas, and no separate `AnimationController` / `PetPositionManager` / `HitTestProxy` — SwiftUI + a transparent NSPanel handle all of this directly.
+> There is no SpriteKit and no separate renderer or animation controller — SwiftUI + a transparent NSPanel handle all of this directly.
 
 ### 5.4 Notch/ (notch bar)
 
-- `NotchDetector` — determines the hardware model via `NSScreen.auxiliaryTopLeftArea / safeAreaInsets`
-- `NotchWindow: NSPanel` — a borderless window docked to the notch area; visibility is controlled by `UserDefaults notch.enabled`; on models without a notch with `UserDefaults notch.fallbackBarEnabled = true`, it falls back to a thin top bar (the same `NotchWindow`; there is no longer a separate `FallbackTopBarWindow` class)
-- `NotchView` (SwiftUI) — two states: collapsed / expanded
+- `NotchDetector` — detects the notch through `NSScreen.safeAreaInsets`, and its width through the `auxiliaryTop*Area` properties
+- `NotchWindowController` + `NotchWindow: NSPanel` — a borderless window docked to the notch area. On screens without a notch the same window can serve as a top bar. Both are controlled by the notch preferences in [preferences.md §4.3](./preferences.md#43-preference-keys)
+- `NotchView` (SwiftUI) — two states: collapsed / expanded; `NotchExpandedCards.swift` holds the cards, which can resolve permission, plan and AskUserQuestion requests like the bubbles do
 
 ### 5.5 Panel/ (preferences panel)
 
-Actual tabs: `Overview · Themes · Appearance · Hooks · Behavior · About` (order per preferences.md §2).
+- `PreferencesWindowController` — window + SwiftUI hosting controller
+- `PreferencesView` — root view with the custom-drawn `PixelTabBar`; `PreferencesTab` lists the tabs, each with its own `*Tab` view
+- `PreferencesPaneScaffold` — common shell for each tab (title, padding, scrolling)
 
-- `PreferencesWindowController` — window + SwiftUI HostingController
-- `PreferencesView` — root view, custom-drawn `PixelTabBar` + content area
-- `PreferencesPaneScaffold` — common shell for each tab (title, padding, `PixelGridBackground` passthrough)
-- `OverviewTab` / `ThemesTab` / `AppearanceTab` / `HooksTab` / `BehaviorTab` / `AboutTab`
+The design is described in [preferences.md](./preferences.md).
 
 ### 5.6 Theme/ (themes)
 
-- `ThemePackage` (struct) — runtime theme object (see §6.6)
-- `FrameAnimation` (enum) — `.bundlePNG(directory:framesPerSecond:)` / `.gifFile(url:)` / `.codexPetSpriteSheet(url:row:layout:framesPerSecond:)`
-- `DefaultTheme` (caseless enum) — hard-coded construction of the built-in Hopi theme, with resources pointing to `Sources/Hopet/Resources/Themes/Hopi/seal-<state>/*.png`
-- `ThemeStore` (@MainActor `ObservableObject`) — theme list + active theme id; scans `~/.hopet/themes/*/manifest.json` at startup
-- `UserThemeImporter` (caseless enum) — validates 8 PetState GIFs or a Codex pet (`pet.json` + PNG / WebP sprite sheet), copies them to `~/.hopet/themes/<id>/`, writes the manifest; supports automatic scanning of folders / `.zip`
-- `UserThemeStore` — cache of user theme metadata
-- `PixelChrome` / `PixelControls` — pixel-art SwiftUI component library (`PixelChrome`, `PixelRoundedRectangle`, `PixelButtonStyle`, `PixelPalette`, `PixelToggle`, `PixelSegmentedControl`, `PixelTabBar`, `PixelGridBackground`, `PixelCard`, `PixelDropSlot`, `PixelScrollThumb`). Design guidelines in preferences.md §11
+- `ThemePackage` (struct), `FrameAnimation` (enum) — the runtime theme and the source of one animation (see §6.6)
+- `DefaultTheme` (caseless enum) — the built-in Hopi theme (§9.3)
+- `ThemeStore` (@MainActor `ObservableObject`) — theme list + active theme id
+- `UserThemeStore` (caseless enum) — loads the user themes from `~/.hopet/themes/`
+- `UserThemeImporter` (caseless enum) — validates and installs a GIF theme or a Codex pet, from single files, a folder or a `.zip`
+- `CodexPet.swift` — the Codex pet format: manifest, sprite sheet layout, state mapping, decoding
+- `PixelChrome.swift` / `PixelControls.swift` — pixel-art SwiftUI components. Design guidelines in [preferences.md §11](./preferences.md)
 
-> There is no `ThemeValidator` / `SpriteAtlasBuilder` / `AnimationCatalog` / `ThemeCache` (LRU) — the built-in theme is hard-coded and the number of user themes is limited, so keeping them all resident in memory is fine.
+> There is no theme cache with eviction: the number of themes is small, so decoded frames stay in memory.
 
 ### 5.7 HookKit/ (hook tooling)
 
-- `HookScriptTemplates` (caseless enum) — hook dictionaries for Claude Code (generated in-process, no longer shipped as an embedded resource)
-- `HookInstaller` — writes to / reverse-removes from `~/.claude/settings.json`; uninstall logic lives inside `HookInstaller` (no separate `HookUninstaller` class)
-- `HookDoctor` — diagnoses whether hooks are correctly installed and executable
+- `HookScriptTemplates` (caseless enum) — generates the hook entries for Claude Code (§8.4.2)
+- `HookInstaller` — merges those entries into `~/.claude/settings.json` and can remove them again. It backs the file up before each rewrite, refuses to touch a file it cannot parse, and copies `hopet-emit` to `~/.hopet/bin/`
+- `HookDoctor` — reports whether the directories, socket, `hopet-emit` and hooks are in place
 
 ### 5.8 Models/ (shared value types)
 
-`AITool` / `PetState` / `Session` / `SessionBubble` / `PetInstance` / `StateEvent` / `EventKind` / `AnyCodable`. See §6.
+The value types described in §6, plus `AnyCodable` for untyped JSON, and `PermissionDetails` / `VisibleText`, which turn a tool input into the text shown on the permission card and make invisible characters visible.
 
 ### 5.9 App/ (entry point)
 
-- `HopetApp` / `AppDelegate` — NSApplication lifecycle
-- `MenuBarItem` — menu bar entry
-- `SceneRouter` — coordinates the startup order of the windows (PetWindow / NotchWindow / Preferences) and the injection of `ConfigStore` / `ThemeStore`
+- `HopetMain` (in `HopetApp.swift`) / `AppDelegate` — entry point and NSApplication lifecycle
+- `MenuBarItem` — menu bar entry (`NSStatusItem`)
+- `SceneRouter` — creates all subsystems, starts them in order and binds the windows to the preferences
+- `AppInfo` — version number and feedback link
 
 ---
 
 ## 6. Data Model
 
-All core models are `Codable` Swift `struct`s that can be serialized directly to disk and over IPC.
+The declarations live in `Sources/Hopet/Models/`; this section explains only what they do not say themselves. `StateEvent` and `PermissionResponse` are the IPC messages. Sessions, bubbles and the pet exist only in memory.
 
 ### 6.1 AI Tool
 
-```swift
-enum AITool: String, Codable, CaseIterable {
-    case claudeCode = "claude-code"
-    case custom      // reserved: user-defined integrations
-}
-```
+`AITool` in `Sources/Hopet/Models/AITool.swift`. `claudeCode` is the only supported tool. `custom` is reserved for future integrations: events with it are accepted, but no hooks can be installed for it.
 
 ### 6.2 Session
 
-```swift
-public struct Session: Codable, Identifiable, Hashable, Sendable {
-    public let id: String                  // sessionId (provided by the hook, or derived by hopet-emit from transcript_path as a fallback)
-    public let tool: AITool
-    public var cwd: String                 // session working directory (absolute path)
-    public var title: String?              // derived session title (first prompt truncated to 40 chars); falls back to cwdLastComponent when absent
-    public var terminalApp: String?        // known terminal bundleId
-    public var terminalTty: String?        // known tty, used by pruneStaleSiblings to identify the same host
-    public var terminalSessionId: String?  // the terminal host's own session id (iTerm2, etc.)
-    public let startedAt: Date
-    public var currentState: PetState
-    public var stateSince: Date            // time of the last state change
-    public var lastActivityAt: Date        // time any event was last received; used for 10 min stale session cleanup
-    public var lastPromptSnippet: String?  // summary of the latest user prompt (≤256 chars)
-    public var lastAssistantMessage: String? // start of the reply extracted by the Stop hook (≤120 chars), cleared on the next UserPromptSubmit
+`Session` in `Sources/Hopet/Models/Session.swift`. Fields whose meaning is not obvious:
 
-    // Pending decision payloads for synchronous hooks — the three are mutually exclusive (pendingKind trims by priority):
-    public var pendingQuestion: String?        // leftover from the old fire-and-forget AskUserQuestion path, display only
-    public var pendingAskUser: PendingAskUser? // structured AskUserQuestion, includes requestId, answers can be written back synchronously
-    public var pendingPermission: PendingPermission? // pending PermissionRequest decision, includes requestId
+- **`id`**: the `session_id` from the hook. When it is missing, `hopet-emit` generates `anon-<8 characters>`; such events cannot be matched to later ones, so state events with this id are dropped instead of creating a new bubble each time.
+- **`title`**: the first 32 characters of the **latest** prompt, without the leading context blocks an IDE adds (`<ide_selection>` and similar), so it follows the conversation. `displayTitle` falls back to the last directory name.
+- **`terminalApp` / `terminalTty` / `terminalSessionId`**: the `TERM_PROGRAM` value (for example `iTerm.app`, not a bundle id), the tty, and `ITERM_SESSION_ID` or `TERM_SESSION_ID` of the hook process. They are informational: only the tty is used, in one trace line.
+- **`lastActivityAt`**: time of the last event of any kind; drives the cleanup rules in §7.3. `stateSince` only changes with the state.
+- **`lastAssistantMessage`**: start of the last reply, sent with the `Stop` hook; cleared by the next prompt.
 
-    public var cwdLastComponent: String { /* derived from cwd */ }
-    public var pendingKind: SessionPendingKind? { /* permission > planApproval > askUser > legacyQuestion */ }
-}
-```
+Three fields hold a card that waits for the user. `pendingKind` picks the one to show:
 
-`PendingPermission` contains `requestId / toolName / command / filePath / plan`; when `toolName == "ExitPlanMode"` it carries the trimmed plan markdown and the bubble renders a plan-approval card (its expanded height differs from a normal allow/deny card by nearly 200 pt, which is why `SessionPendingKind` lists it as a separate case).
-
-`PendingAskUser` contains `requestId / questions: [AskUserQuestionItem] / originalToolInputJSON: Data`; after the user answers, `answers = { question: answer }` is merged into `originalToolInputJSON` and written back synchronously as `updatedInput`, which Claude treats as the result of the AskUserQuestion tool.
+- **`pendingPermission`**: a permission request. `details` holds the labeled text blocks for the card, built from the complete tool input, because Allow approves all of it. For `ExitPlanMode`, `plan` holds the plan markdown and the card becomes a plan approval.
+- **`pendingAskUser`**: a structured AskUserQuestion. `originalToolInputJSON` keeps the original tool input because the reply must return it with the `answers` added; Claude treats that as the tool result.
+- **`pendingQuestion`**: display-only text from the `PreToolUse` hook, shown until the structured request arrives (§8.4.2).
 
 ### 6.3 PetState
 
-```swift
-enum PetState: String, Codable {
-    case idle
-    case thinking
-    case responding
-    case toolUse          = "tool-use"
-    case permissionPrompt = "permission-prompt"
-    case askUser          = "ask-user"
-    case completed
-    case errorInterrupted = "error-interrupted"
-}
-```
+`PetState` in `Sources/Hopet/Models/PetState.swift`. The raw values double as file names of GIF themes, so renaming one breaks installed themes. What each state means and how the states rank is in [hooks-and-priority.md §2](./hooks-and-priority.md#2-petstate-priority).
 
 ### 6.4 StateEvent (IPC payload)
 
-```swift
-public struct StateEvent: Codable, Sendable {
-    public let schema: Int                  // protocol version, currently 1
-    public let sessionId: String
-    public let tool: AITool
-    public let event: EventKind
-    public let timestamp: Date
-    public let cwd: String?
-    public let terminalApp: String?
-    public let terminalTty: String?
-    public let terminalSessionId: String?
-    public let payload: [String: AnyCodable]?
-    public let requestId: String?           // only needed by synchronous hooks (permission_ask / ask_user via PermissionRequest), used for writing the reply back
-    public let isSubagent: Bool?            // set by hopet-emit when it detects markers such as parent_session_id / agent_id; EventRouter reroutes to the main session
-}
-```
+`StateEvent` and `EventKind` in `Sources/Hopet/Models/StateEvent.swift`; which hook sends which event is in [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks). Two optional fields control routing:
 
-The event kinds are owned by `EventKind` in `Sources/Hopet/Models/StateEvent.swift`; which hook sends which event is in [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks).
+- **`requestId`**: set by `hopet-emit` only for `permission_ask`. It marks a synchronous request whose connection stays open for the reply.
+- **`isSubagent`**: set when `hopet-emit` finds a subagent marker in the hook input (§7.4).
 
-The reverse channel (Hopet → hopet-emit) has exactly one message, `PermissionResponse`:
-
-```swift
-public struct PermissionResponse: Codable, Sendable {
-    public let schema: Int
-    public let requestId: String
-    public let decision: String            // "allow" | "deny" | "ask"
-    public let reason: String?             // optional feedback text on deny (used by the plan-approval card)
-    public let updatedInput: AnyCodable?   // filled in when writing AskUserQuestion answers back synchronously, carries { questions, answers }
-}
-```
+The reverse channel (Hopet → `hopet-emit`) has exactly one message, `PermissionResponse` in the same file. Its `decision` is `allow`, `deny` or `ask`; `ask` hands the request back to Claude's own prompt. `reason` is the feedback text on a deny, and `updatedInput` carries the AskUserQuestion answers.
 
 ### 6.5 PetInstance and SessionBubble
 
-**Key change (since v0.x)**: the pet is **globally unique** — all active sessions of all AI tools share the same pet. The pet's state is aggregated from all sessions (highest priority wins, see §7.5). The `SessionBubble.tool` field is kept as source metadata but no longer determines which pet it belongs to.
+The pet is **globally unique**: all active sessions share one `PetInstance`. Its `aggregatedState` is the highest-priority session state, and `drivenBySessionId` names that session, the leader, whose bubble is highlighted (§7.5).
 
-```swift
-struct PetInstance: Identifiable {
-    let id: UUID                       // rendering instance id
-    var themeId: String
-    var visible: Bool
-    var aggregatedState: PetState      // highest-priority state among all active sessions (see §7.5)
-    var drivenBySessionId: String?     // the session currently driving the animation (its bubble is highlighted)
-}
-
-public struct SessionBubble: Identifiable, Sendable {
-    public let id: String                  // = sessionId
-    public let tool: AITool                // source metadata (the view layer does not currently render a tool chip, but it can be used to distinguish tools in the future)
-    public var displayTitle: String        // derived from Session.title or cwdLastComponent, truncated to 40 chars
-    public var hasTitle: Bool              // false means displayTitle is a cwd fallback placeholder, so the view avoids rendering a duplicate "title row"
-    public var displayCwd: String
-    public var state: PetState
-    public var lastAssistantMessage: String?    // second line of the default card
-    public var pendingQuestion: String?
-    public var pendingAskUser: PendingAskUser?
-    public var pendingPermission: PendingPermission?
-}
-```
-
-> The old fields `orbitAngle / orbitRing / displayElapsed / expanded` have been removed: since v0.x the bubble column is a **vertical stack + ScrollView** (see §12.4) and no longer orbits the pet; elapsed time is computed live by the view layer from `Session.stateSince` and rendered via `stateDurationPhrase`, so it is not part of the data model; the "expanded state" is implied by the presence of `pendingPermission / pendingAskUser / pendingQuestion`, so no separate expanded flag is needed.
+`SessionBubble` is the view model of one bubble, derived from its `Session` on every render. It has no "expanded" flag: a bubble is expanded exactly while its session has a pending card. The elapsed time is not part of it either; the view computes it from `Session.stateSince`.
 
 **Bubble lifecycle**:
-- **Creation**: any event with a new `sessionId` → `EventRouter` creates the Session, which in turn produces a SessionBubble
-- **Update**: any `Session` field changes → `SessionRegistry.mutations` broadcasts → `PetStageView` re-renders the list
-- **Retirement**: the `SessionEnd` hook, the user clicking ✕ in the bubble's top-right corner (`InputCoordinator.dismissSession`), `CompletedDecayTimer` detecting `lastActivityAt` ≥ 10 min ago, or `EventRouter.pruneStaleSiblings` detecting a new session under the same cwd / same terminal host while the old session's `lastActivityAt` is > 90 s ago
+- **Creation**: `session_start`, or for an unknown session any event that starts a flow: `user_prompt`, `pre_tool_use`, `permission_ask`, `ask_user`. Other events of an unknown session are dropped, because a late frame would otherwise create a zombie bubble
+- **Update**: `SessionRegistry` publishes every Session change → `PetStageView` re-renders the list
+- **Retirement**: the `SessionEnd` hook, the ✕ on the bubble or in the Overview tab, the cleanup rules in §7.3, or turning the listener off (a bubble with a pending card stays until it is resolved)
 
 ### 6.6 ThemePackage
 
-The actual runtime model has been greatly simplified. The built-in Hopi theme is constructed in hard-coded form in `Sources/Hopet/Theme/DefaultTheme.swift` and **does not read a manifest**; user themes use `~/.hopet/themes/<id>/manifest.json` + 8 GIF files (see preferences.md §5).
+`ThemePackage` and `FrameAnimation` in `Sources/Hopet/Theme/ThemePackage.swift`. Built-in and user themes share this one runtime type; §9 describes where each comes from.
 
-```swift
-public struct ThemePackage: Identifiable, Hashable, Sendable {
-    public let id: String
-    public let name: String
-    public let version: String
-    public let author: String?
-    public let description: String?
-    public let glyphs: [PetState: String]                  // placeholder text when the theme has no animation for a state (e.g. "💤 Idle")
-    public let animations: [PetState: FrameAnimation]
-    public let accentOverrides: [PetState: ColorToken]
-    public let isUserProvided: Bool                        // when true, ThemesTab shows Delete
-    public let sourceDirectory: URL?                       // absolute path of the user theme directory; nil for built-in
-}
-
-/// Source of a frame-by-frame animation.
-public enum FrameAnimation: Hashable, Sendable {
-    case bundlePNG(directory: String, framesPerSecond: Double) // built-in theme: PNG frame directory inside Bundle.module
-    case gifFile(url: URL)                                     // user theme: a single GIF file
-    case codexPetSpriteSheet(
-        url: URL,
-        row: CodexPetAnimation,
-        layout: CodexPetSpriteLayout,
-        framesPerSecond: Double
-    )
-}
-
-public struct ColorToken: Hashable, Sendable { /* RGB */ }
-```
-
-**User GIF theme manifests have 4 fields by default** (preferences.md §5.2):
-
-```json
-{ "schemaVersion": 1, "id": "user.<slug>.<uuid8>", "name": "<user input>", "createdAt": "2026-05-09T12:34:56Z" }
-```
-
-The 8 GIF files of a GIF theme are named after `PetState.rawValue` (`idle.gif` / `tool-use.gif` / `permission-prompt.gif` …); if any is missing, the theme is invalid. Codex pet themes instead store a single `spritesheet.png` or `spritesheet.webp`, with the metadata from the source `pet.json` kept in optional fields of the Hopet manifest; both formats keep schemaVersion 1, and existing GIF themes are unaffected.
-
-**Conventions**:
-- The built-in Hopi theme has no manifest; resource paths are hard-coded to `Resources/Themes/Hopi/seal-<state>/*.png`
-- If any user theme GIF is missing / its UTI is not `public.gif` / it has 0 frames → the import is rejected and the partial directory is rolled back
-- There is no transition animation model (`TransitionStyle` has been removed): a very short linear animation in the SwiftUI rendering layer is enough
-- There is no `loop` field: everything loops by default; non-looping semantics such as `completed` are handled by the view layer based on `PetState`
+- A state without an animation shows its `glyphs` text instead.
+- `accentOverrides` is not used yet: state colors always come from `PetState.accentColor`.
+- There is no transition model: `PetBadgeView` uses a short SwiftUI animation when the state changes.
+- There is no `loop` field: every animation loops while its state lasts. `completed` looks like a one-off only because the state ends after about 2 seconds.
 
 ### 6.7 Theme Selection (single global theme)
 
-Since v0.x the pet is globally unique, and so there is only one global theme value — `HopetConfig.activeThemeId`. The `ToolThemeBinding` struct is deprecated; if per-cwd / per-session theme switching is introduced in the future, it will be modeled separately and will not go back to "binding per AI tool".
+The pet is globally unique, so there is only one global theme value: `HopetConfig.activeThemeId`. If per-directory or per-session themes are introduced in the future, they will be modeled separately.
 
 ---
 
@@ -444,7 +334,6 @@ stateDiagram-v2
     idle --> askUser: ask_user
     idle --> toolUse: pre_tool_use
     responding --> thinking: 8s in responding
-    thinking --> responding: post_tool_use
     responding --> toolUse: pre_tool_use
     thinking --> toolUse: pre_tool_use
     toolUse --> responding: post_tool_use
@@ -463,24 +352,34 @@ stateDiagram-v2
     thinking --> completed: stop
     toolUse --> completed: stop
     completed --> idle: 2s delay
+    completed --> responding: user_prompt
     responding --> errorInterrupted: stop_failure
     errorInterrupted --> responding: user_prompt
     errorInterrupted --> idle: session_start
 ```
 
-> The `error` event is **not in the state diagram**: `PostToolUseFailure` includes non-zero exits from commands such as `grep` / `head` / `ls` and fires far too often, so `error` only triggers `EventRouter.cancelPending` to clear pending permission / answer bubbles, and **the current `PetState` stays unchanged**. A turn ended by an API error arrives as the separate `stop_failure` event.
+> The `error` event is **not in the state diagram**: `PostToolUseFailure` includes non-zero exits from commands such as `grep` / `head` / `ls` and fires far too often, so `error` only clears a pending permission / answer card (§7.2), and **the current `PetState` stays unchanged**. A turn ended by an API error arrives as the separate `stop_failure` event.
 
 ### 7.2 Transition Rationale
 
 Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook sends which event is in [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks). The transitions that are not obvious from the code:
 
-- **Leaving `idle` without a prompt** (`pre_tool_use`, `permission_ask`, `ask_user`): a cold start. A session Hopet has not seen before is created in `idle` by whichever event arrives first, for example after a subagent reroute (§7.4) or on a host that sent no `SessionStart`. Without these transitions the bubble would expand while the pet stayed idle.
+- **Leaving `idle` without a prompt** (`pre_tool_use`, `permission_ask`, `ask_user`): a cold start. A session Hopet has not seen before is created in `idle` by the first event that starts a flow (§6.5), for example after an app restart or on a host that sent no `SessionStart`. Without these transitions the bubble would expand while the pet stayed idle.
 - **`user_prompt` from any state**: a new prompt proves the turn is running again. It is how `errorInterrupted` clears, and the fallback when the `PostToolUse` that should end `askUser` was missed.
+- **Leaving `permissionPrompt` / `askUser` without a hook event**: a decision in the bubble or notch moves the session back to `responding` at once, because the matching `PostToolUse` may come late or never. The same happens when `hopet-emit` disconnects before the user decided, for example because Claude Code ended the hook.
 - **`stop` from `permissionPrompt` / `askUser`**: Claude can end the turn while a decision is still open, so these states must not wait for a resolution that never comes.
 - **`stop_failure` from any state**: an API error ends the turn whatever the session was doing.
 - **`error` changes nothing**: see the note in §7.1.
 - **`session_end` is not a transition**: `EventRouter` removes the session from the registry, which retires its bubble and re-aggregates the pet.
 - **Timer-driven changes** (`responding` → `thinking`, `completed` → `idle`) have no hook event and live in the timers, see §7.3.
+
+**Clearing pending cards.** A card must not outlive its request, or its buttons would do nothing. `PermissionPrompter.cancelPending` closes the held connection without a reply and removes the card. It runs on:
+
+- `post_tool_use`, `error`, `ask_user_resolved`: the tool ran, failed or was answered, so the decision was made elsewhere.
+- `stop_failure`: the turn is over and nothing waits for an answer.
+- Removal of the session by `session_end`, `pruneStaleSiblings` or the ✕ on its bubble. Known gap: the stale session cleanup (§7.3) and the ✕ in the Overview tab remove the session without closing the connection, so `hopet-emit` keeps waiting without a card.
+
+`stop` moves the state to `completed` but does not clear a pending card.
 
 ### 7.3 Timeouts and Degradation
 
@@ -488,50 +387,46 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 | --- | --- |
 | **Automatic thinking upgrade** | `ThinkingTimer` scans every 500 ms and switches sessions that have stayed in `responding` for ≥ 8 s to `thinking`. The `thinking` state itself is not degraded further |
 | **Completed naturally returns to idle** | `CompletedDecayTimer` scans every second and switches `completed` back to `idle` after ≥ 2 s |
-| **Long-running toolUse** | `toolUse` **is never automatically degraded to idle** — it strictly waits for `post_tool_use` / `stop` / `stop_failure`, so long tasks such as `npm install` / `pytest` are not mistaken for idle halfway through |
-| **Stale session cleanup (10 min)** | `CompletedDecayTimer` also checks `Session.lastActivityAt` and removes the session from the Registry if there has been no event for ≥ 10 min. A fallback for hosts such as the VS Code Claude extension that do not send the `SessionEnd` hook |
-| **Same-host dead session cleanup (90 s)** | `EventRouter.pruneStaleSiblings`: whenever an event creates a new Session, scan other Sessions with the same cwd / same terminal host (matching tty / terminalApp / terminalSessionId) and directly remove those whose `lastActivityAt` is > 90 s ago. Handles "repeatedly launching `claude` in the same terminal tab" |
-| **Recovery after app restart** | Not done. Session state is not persisted; restarting the app loses all Sessions, which are cold-rebuilt from the next event (the Registry has fallbacks on transitions such as `idle → permission_ask` / `idle → pre_tool_use`) |
-| **Animation transitions** | Controlled by `withAnimation` in the SwiftUI view layer; the model layer does no deduplication |
+| **Long-running toolUse** | `toolUse` **is never degraded to idle**, so long tasks such as `npm install` / `pytest` are not mistaken for idle halfway through. It ends with the next event, or with the stale session cleanup below |
+| **Stale session cleanup (10 min)** | `CompletedDecayTimer` also removes a session in any state after ≥ 10 min without an event (`Session.lastActivityAt`). A fallback for hosts such as the VS Code Claude extension that do not send the `SessionEnd` hook. A session that is still alive returns with its next prompt or tool call |
+| **Same-directory dead session cleanup (90 s)** | `EventRouter.pruneStaleSiblings`: when a `session_start` arrives, other sessions of the same tool with the same `cwd` and no event for > 90 s are removed. Handles repeatedly launching `claude` in one directory without a `SessionEnd`. The terminal is not compared, and the state is no criterion: parallel sessions in one directory are legitimate, and a live one is often `idle` between turns |
+| **Recovery after app restart** | Not done. Session state is not persisted; restarting the app loses all Sessions, and each one is rebuilt by its next event that starts a flow (§6.5) |
 
-> Hopet **does not assume** hook scripts send heartbeats. Core does not infer state from "no events for x seconds" (except the thinking upgrade, because that only happens within `responding`).
+> Hopet **does not assume** hook scripts send heartbeats. "No events for x seconds" never changes what state a session shows, except for the thinking upgrade; it only decides when a session is considered dead.
 
 ### 7.4 Subagent Rerouting
 
-When a Claude Code subagent triggers a synchronous hook (permission_ask / ask_user), `hopet-emit` treats it as a subagent if any of `parent_session_id` / `agent_id` / `subagent_id` / `subagent_type` / `agent_type` is present in stdin, and sets `StateEvent.isSubagent = true`. When `EventRouter` receives a synchronous hook with the subagent flag:
+A subagent does not get its own bubble — from the user's point of view, it is part of the main session. `EventRouter` treats an event as coming from a subagent if one of these holds:
 
-1. Use `transcript_path` to find the first "main session id" seen on that transcript
-2. Call `StateEvent.reroute(toSessionId:)` to rewrite the sessionId to the main session's id
-3. Run it through the state machine again → the bubble attaches to the main session
+- `isSubagent` is set: `hopet-emit` found one of the subagent markers (`subagentSignals` in `Sources/hopet-emit/main.swift`) in stdin.
+- The session id starts with `anon-` (§6.2).
+- Another session id was seen first for the same `transcript_path`. The first one counts as the main session of that transcript.
 
-The subagent itself does not create a Session or show a bubble — from the user's point of view, it is "the main session waiting for your answer". On state (non-synchronous) events, the `StateEvent.isSubagent` field is also used to drop the event outright, so the main bubble does not flicker with the subagent's toolUse.
+State events from a subagent are dropped, so the main bubble does not flicker with the subagent's tool calls. Synchronous requests (permission, AskUserQuestion) must reach the user, so they are rerouted:
+
+1. Look up the main session of the `transcript_path`.
+2. If its id differs from the event's, rewrite the event with `StateEvent.reroute(toSessionId:)`, which also clears the subagent flag.
+3. Process it like an event of the main session → the state changes and the card attaches to the main bubble.
+
+Known gaps: when a flagged request already carries the main session's id, the card appears but the state does not change. When no main session is known, no card appears and the request stays open until `hopet-emit` or the app exits.
 
 ### 7.5 Aggregated Pet State (multiple sessions → single pet)
 
-The pet is globally unique; its `aggregatedState` equals the highest-priority state among all active sessions (across tools).
-
-The priority order, tie-break, algorithm and edge cases are covered in [hooks-and-priority.md §2 and §3](./hooks-and-priority.md#2-petstate-priority). This section only describes the Combine pipeline for triggering and broadcasting:
+The priority order, tie-break, algorithm and edge cases are covered in [hooks-and-priority.md §2 and §3](./hooks-and-priority.md#2-petstate-priority). This section only describes how a change reaches the UI:
 
 ```
-Session.currentState changes
-    │
+SessionRegistry.transition(sessionId:to:at:)
+    │  mutations: .stateChanged
     ▼
-SessionRegistry.didMutate(.session(id, newState))
-    │
+PetAggregator.recompute()           ← on the next main run loop pass; also on .added / .removed
+    │  SessionRegistry.updatePet
     ▼
-PetAggregator.recompute()           ← runs synchronously
-    │
-    ▼
-PetInstance.aggregatedState changes
-    │
-    ▼  Combine: petStatePublisher
-    ▼
-HopetPet.AnimationController        ← switches the pet animation
-HopetNotch.NotchView                ← updates the notch bar text
-HopetPet.SessionBubbleHost          ← updates the highlighted leader bubble
+SessionRegistry.pet                 ← @Published
+    ├─▶ PetStageView                ← pet animation and leader highlight
+    └─▶ NotchView                   ← caption and expanded card
 ```
 
-`PetAggregator` is implemented in HopetCore; subscribers use `.removeDuplicates()` to prevent redundant animation switches.
+`transition` ignores a change to the same state and `recompute` updates the pet only when its state or leader changed, so repeated events do not restart an animation.
 
 ---
 
@@ -539,14 +434,14 @@ HopetPet.SessionBubbleHost          ← updates the highlighted leader bubble
 
 ### 8.1 Transport
 
-- **Type**: Unix Domain Socket (STREAM)
-- **Path**: `$HOME/.hopet/run/hopetd.sock`
+- **Type**: Unix Domain Socket (STREAM), BSD socket API on both ends
+- **Path**: `~/.hopet/run/hopetd.sock`. The system limits socket paths to about 104 bytes; with a longer home path the server cannot start
 - **Permissions**: `0600`, readable/writable only by the current user
-- **Availability**: created when Hopet.app launches and deleted on quit; if a leftover socket is found at launch, Hopet first tries to connect to it, and if the connection fails it unlinks and recreates it
+- **Availability**: created when Hopet.app launches and deleted on quit. A socket file left over from a crash is deleted at launch without checking whether anyone still listens on it, so a second running instance takes over the events of the first
 
 ### 8.2 Frame Format
 
-Length-prefixed JSON, one direction: hook → HopetCore.
+Length-prefixed JSON, the same in both directions:
 
 ```
 ┌─────────── 4 bytes ───────────┬──────── N bytes ────────┐
@@ -554,71 +449,42 @@ Length-prefixed JSON, one direction: hook → HopetCore.
 └───────────────────────────────┴────────────────────────┘
 ```
 
-Hopet does not require an ack; hook scripts can simply fire and forget, and failures are silent and never block the AI's main flow.
+Each connection carries one `StateEvent` frame from `hopet-emit`. What follows depends on the event:
+
+- **Fire and forget** (every event except `permission_ask`): `hopet-emit` exits after sending and Hopet closes the connection. There is no acknowledgement.
+- **Synchronous request** (`permission_ask`, which includes AskUserQuestion): `hopet-emit` keeps the connection open and waits. Hopet answers with one `PermissionResponse` frame, which `hopet-emit` translates into the hook output Claude expects.
+
+A synchronous request has no timeout on either side, because the user may be away and a timeout would leave a card whose buttons do nothing. It ends in one of three ways: the user decides; Hopet closes the connection without a reply, and `hopet-emit` prints `{}` so Claude uses its own prompt; or `hopet-emit` is terminated, and Hopet removes the card.
+
+Both sides reject oversized frames: `FrameCodec.maxPayloadBytes` for events, and a similar limit in `hopet-emit` for the reply. Failures are silent and never block Claude: without a running app `hopet-emit` exits 0 with no output.
 
 ### 8.3 StateEvent JSON Schema (v1)
 
-```json
-{
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "type": "object",
-  "required": ["schema", "sessionId", "tool", "event", "timestamp"],
-  "properties": {
-    "schema":      { "const": 1 },
-    "sessionId":   { "type": "string", "minLength": 1 },
-    "tool":        { "enum": ["claude-code", "custom"] },
-    "event":       { "type": "string", "description": "raw value of EventKind" },
-    "timestamp":   { "type": "string", "format": "date-time" },
-    "cwd":         { "type": "string" },
-    "terminalApp": { "type": "string" },
-    "payload":     { "type": "object" }
-  }
-}
-```
+The fields are the properties of `StateEvent` in `Sources/Hopet/Models/StateEvent.swift` (meaning: §6.4). `hopet-emit` must not depend on app symbols (AGENTS.md §2.1), so it builds the same JSON by hand; a field change needs both files. Rules that the types do not show:
+
+- `timestamp` is an ISO 8601 string.
+- Optional fields are left out, not sent as `null`.
+- An event with an unknown `tool` or `event` value cannot be decoded and is dropped.
+- `schema` is always `1`; the receiver does not check it yet.
 
 ### 8.4 Claude Code Hook Script Examples
 
 #### 8.4.1 `hopet-emit` Helper
 
-To avoid quote/newline/backslash injection risks when building JSON through shell string concatenation, HopetHookKit copies a **statically linked Swift CLI tool**, `hopet-emit`, to `~/.hopet/bin/hopet-emit` when the app installs hooks. Its responsibilities are narrow:
+To avoid quote/newline/backslash injection risks when building JSON through shell string concatenation, the hooks call a small Swift CLI tool. `HookInstaller` copies it to `~/.hopet/bin/hopet-emit` at every app launch, so the hook commands keep a stable path. Its responsibilities are narrow:
 
 1. Read the raw Claude hook JSON from stdin
-2. Merge it with the command-line arguments into a valid `StateEvent` JSON (using `JSONEncoder`, never string concatenation)
-3. Write it as a length-prefixed frame to `~/.hopet/run/hopetd.sock`
-4. If the socket does not exist or the write fails, exit 0 silently; never block the AI's main flow
+2. Merge it with the command-line arguments and the terminal identity into a `StateEvent` JSON (serialized, never string concatenation)
+3. Send it as a length-prefixed frame to the socket
+4. For `permission_ask`, wait for the reply and print the decision for Claude (§8.2)
 
-Invocation interface:
-
-```text
-hopet-emit --tool <claude-code> --event <event-kind>
-            [--require <field>=<value> ...]
-            [--exclude <field>=<value> ...]
-            < hook_payload.json
-```
-
-`--require` and `--exclude` are used to filter the stdin JSON conditionally inside the helper (field paths support dot-separated nesting, e.g. `tool_input.command`):
+`hopet-emit --help` lists the arguments. `--require` and `--exclude` filter on the stdin JSON (field paths support dot-separated nesting, e.g. `tool_input.command`):
 
 - **All** `--require` conditions must be satisfied for the event to be sent
 - If **any** `--exclude` condition is satisfied, the event is **not** sent
-- When conditions are not met, the helper exits 0 silently, **sends no event**, and never blocks the hook's main flow
+- When conditions are not met, the helper exits 0 silently and **sends no event**
 
-Typical usage:
-
-```text
-# Only permission-type Notifications trigger permission_ask
-hopet-emit --tool claude-code --event permission_ask \
-           --require notification_type=permission_prompt
-
-# AskUserQuestion is a regular tool, but must go to ask_user instead of pre_tool_use
-hopet-emit --tool claude-code --event ask_user \
-           --require tool_name=AskUserQuestion
-
-# Regular tool calls: exclude AskUserQuestion to avoid double-sending with ask_user above
-hopet-emit --tool claude-code --event pre_tool_use \
-           --exclude tool_name=AskUserQuestion
-```
-
-The decision of "which hook subtype maps to which state" lives in settings.json and the helper flags, so the shell side has zero scripts and the rules can be revised at any time with app upgrades.
+The decision of "which hook maps to which event" lives in these flags inside settings.json, so there are no shell scripts. The rules can change with an app upgrade: outdated hook commands are replaced at launch.
 
 #### 8.4.2 Hook Registration and Routing
 
@@ -627,75 +493,51 @@ The decision of "which hook subtype maps to which state" lives in settings.json 
 **Two key routing design points**:
 
 1. **AskUserQuestion routing**: `AskUserQuestion` is a built-in Claude Code tool; every call goes through the standard `PreToolUse` / `PostToolUse` hooks, and `tool_name == "AskUserQuestion"` in the payload is a very reliable discriminator. Hopet splits each of these two hooks into two registrations: `--require` captures AskUserQuestion and routes it separately to `ask_user` / `ask_user_resolved`, and `--exclude` removes AskUserQuestion from the regular `pre_tool_use` / `post_tool_use` to avoid double-sending.
-   > **Synchronous answering** for AskUserQuestion (with `requestId`, replying with `updatedInput.answers`) actually goes through the **`PermissionRequest`** hook — the `AskUserQuestion` call itself passes through Claude's permission system internally, triggering that hook with `tool_name == "AskUserQuestion"`. The `ask_user` path on `PreToolUse` is only used to show the question text in the bubble as early as possible (fire-and-forget). Both paths coexist: `PreToolUse` first puts the UI into answering mode early, then `PermissionRequest` brings the real `requestId` and `originalToolInputJSON` and waits for the user's answer to be written back.
-2. **PermissionRequest routing**: only `PermissionRequest` is registered. Earlier versions also registered `Notification + --require notification_type=permission_prompt` as a compatibility fallback, but in practice both hooks fired concurrently and double-sent the same permission event, so it was removed entirely (see hooks-and-priority.md §1.1, note 1).
+   > **Synchronous answering** for AskUserQuestion (with `requestId`, replying with `updatedInput.answers`) actually goes through the **`PermissionRequest`** hook — the `AskUserQuestion` call itself passes through Claude's permission system internally, triggering that hook with `tool_name == "AskUserQuestion"`. The `ask_user` path on `PreToolUse` is fire-and-forget: it moves the session to `askUser` early and shows a display-only card. Then `PermissionRequest` brings the `requestId` and the full questions, replaces that card with the answer card and waits for the answer. `EventRouter` recognizes this case by the tool name and treats it as `ask_user`.
+2. **PermissionRequest routing**: only `PermissionRequest` is registered. Earlier versions also registered `Notification + --require notification_type=permission_prompt` as a compatibility fallback, but in practice both hooks fired concurrently and double-sent the same permission event, so it was removed entirely (see [hooks-and-priority.md §1.1](./hooks-and-priority.md#11-subscribed-claude-code-hooks), note 1).
 
 #### 8.4.3 The Payload Allow-List
 
 `hopet-emit` copies only allow-listed fields of the Claude hook stdin into `StateEvent.payload` and drops everything else, to reduce exposure of sensitive data (§10.3). The list is owned by `allowedKeys` in `Sources/hopet-emit/main.swift`.
 
-- String values are cut to 256 characters. The nested `tool_input` object is passed whole, because the permission card must show the complete input and the AskUserQuestion card needs the full question list.
+- String values are cut to 256 characters. Dotted entries such as `tool_input.command` are copied as separate, equally cut fields. The nested `tool_input` object is passed whole, because the permission card must show the complete input and the AskUserQuestion card needs the full question list.
 - The subagent markers are included so Hopet can reroute subagent events (§7.4).
 - `assistant_message` is not in the list: `hopet-emit` adds it itself for the `Stop` hook, from stdin or from the transcript.
 
 ### 8.5 Codex Hooks (removed)
 
-Codex was removed as a session source: the Claude-only fork needs no `~/.codex` access, so the Codex CLI hooks, the `~/.codex/hooks.json` / `config.toml` installer and the Codex VSCode / Cursor rollout watcher are gone. Importing Codex pet packages as themes is unaffected (see features.md).
+Codex was removed as a session source: the Claude-only fork needs no `~/.codex` access, so the Codex CLI hooks, the `~/.codex/hooks.json` / `config.toml` installer and the Codex VSCode / Cursor rollout watcher are gone. Importing Codex pet packages as themes is unaffected (see [features.md §3.7.3](./features.md#373-quick-guide-to-custom-themes)).
 
 ---
 
 ## 9. Appendix B: Theme Package Specification
 
-> For the actual implementation, see [preferences.md §5](./preferences.md). This section only describes the current form and future extension plans.
+> The user-facing format and import flow are described in [preferences.md §5](./preferences.md) and [features.md §3.7.2](./features.md#372-importing-user-themes). This section only covers the reasons and future plans.
 
 ### 9.1 Current Form: User Custom Themes
 
-User themes live in `~/.hopet/themes/<id>/`:
+User themes live in `~/.hopet/themes/<id>/`, each with a `manifest.json` (`UserThemeManifest`). There are two asset formats:
 
-```
-~/.hopet/themes/<id>/
-├── manifest.json
-├── idle.gif
-├── thinking.gif
-├── responding.gif
-├── tool-use.gif
-├── permission-prompt.gif
-├── ask-user.gif
-├── completed.gif
-└── error-interrupted.gif
-```
+- **GIF theme**: one GIF per `PetState`, named after its raw value. All 8 are required; if one is missing, the theme is skipped.
+- **Codex pet**: the original `spritesheet.png` or `spritesheet.webp`, with the metadata of its `pet.json` kept in the manifest.
 
-File names strictly match `PetState.rawValue`. **If any** of the 8 GIF files **is missing, the theme is invalid**.
+Both use `schemaVersion` 1. The format fields are optional and a manifest without them is a GIF theme, so themes installed before Codex pet support keep working.
 
-```json
-{
-  "schemaVersion": 1,
-  "id": "user.<slug>.<uuid8>",
-  "name": "<user input>",
-  "createdAt": "2026-05-09T12:34:56Z"
-}
-```
-
-The `id` is generated by the app: the slug comes from the user-entered name after normalization (lowercase, ASCII, spaces converted to hyphens), uuid8 prevents name collisions, and the `user.` prefix isolates the namespace from the built-in `hopi.default`.
+The app generates the `id`: the slug keeps the directory readable, the random suffix prevents name collisions, and the `user.` prefix keeps it apart from the built-in `hopi.default`.
 
 ### 9.2 Import Flow
 
-See [preferences.md §5.3](./preferences.md). The import entry point supports these paths:
+`UserThemeImporter` accepts eight single GIFs, or a folder / `.zip` that it scans for a GIF theme or a Codex pet. The checks exist for these reasons:
 
-1. **Fill 8 slots manually**: in the sheet, the user drags in / selects one GIF for each of the 8 PetStates
-2. **Automatic scan of a GIF folder / .zip**: `UserThemeImporter.DirectoryScan` matches `PetState.rawValue` by file name (ignoring case and `-`/`_`/spaces), fills in the 8 slots automatically, and reports missing / duplicate / unrecognized files
-3. **Codex pet folder / .zip**: detects `pet.json` and `spritesheet.png` / `spritesheet.webp`, validates the v1 8×9 or current v2 8×11 format (both with 192×208 cells) and contiguous visible frames, then copies the original sprite sheet directly; no intermediate GIF files are generated
+- The GIF type is checked by content type (UTI) and by decoding at least one frame, so a renamed or broken file is rejected at import instead of showing an empty pet later.
+- The Codex sprite sheet must match the exact dimensions of its version, and its visible frames must be contiguous, so no blank frames are played. It is copied unchanged, which keeps its alpha channel.
+- If copying or writing the manifest fails, the partial directory is deleted.
 
-Validation:
-- The UTI must be `public.gif` (prevents bypassing by renaming a file to `.gif`)
-- `CGImageSourceCreateWithURL` must succeed with a frame count ≥ 1
-- Any validation failure → the partial directory is deleted and rolled back
-
-The Codex pet state mapping is fixed in `CodexPetStateMapping`; [features.md §3.7.3](./features.md#373-quick-guide-to-custom-themes) gives the reasoning. `runLeft` only expresses the direction of movement on the desktop; Hopet does not derive direction from session state, so it is not mapped.
+The Codex pet state mapping is fixed in `CodexPetStateMapping`; [features.md §3.7.3](./features.md#373-quick-guide-to-custom-themes) gives the reasoning.
 
 ### 9.3 Built-in Hopi Theme
 
-Nothing is written to disk and no manifest is read — `Sources/Hopet/Theme/DefaultTheme.swift` constructs the `ThemePackage` in hard-coded form, with each `PetState` pointing to the PNG frame sequence under `Resources/Themes/Hopi/seal-<state>/`. The frame sequences are sliced from `DevDocs/assets/seal-<state>-spritesheet.png` by `scripts/build-pet-animation.py` (see AGENTS.md §5.1).
+Nothing is written to `~/.hopet` and no manifest is read — `Sources/Hopet/Theme/DefaultTheme.swift` constructs the `ThemePackage` in hard-coded form, with each `PetState` pointing to the PNG frame sequence under `Resources/Themes/Hopi/seal-<state>/` in the app's resource bundle. The frame sequences are sliced from `DevDocs/assets/seal-<state>-spritesheet.png` by `scripts/build-pet-animation.py` (see AGENTS.md §5.1).
 
 ### 9.4 Future Plans (v0.3+)
 
@@ -703,7 +545,7 @@ Nothing is written to disk and no manifest is read — `Sources/Hopet/Theme/Defa
 - Chrome color scheme / glyphs overrides bundled within theme packages
 - Signature verification for the theme store
 
-None of these are in the current v0.1/v0.2 scope.
+None of these exist yet or are in the v0.1/v0.2 scope.
 
 ---
 
@@ -716,44 +558,45 @@ None of these are in the current v0.1/v0.2 scope.
 
 ### 10.2 Network
 
-- v0.1 is fully offline: it makes no outbound network requests.
-- v0.2 optional: update checks (Sparkle), theme store (requires explicit user opt-in).
+- The app is fully offline: it makes no outbound network requests. The feedback link in the About tab opens in the user's browser.
+- Planned and not implemented: update checks (Sparkle, v0.2+) and a theme store, both only with explicit user opt-in.
 
 ### 10.3 Data Boundaries
 
 #### 10.3.1 Does it leave the machine?
 
-| Data | Leaves the machine? |
+No data leaves the machine. What Hopet handles, and where it stays:
+
+| Data | Where it stays |
 | --- | --- |
-| Session metadata (sessionId / cwd / timestamps) | No |
-| User prompt content | No (only a 256-char summary of the latest prompt is kept for the bubble tooltip) |
-| Theme resources | No (local only in v0.1) |
-| Crash logs | No (not reported in v0.1; kept locally in `~/.hopet/logs/`) |
+| Session metadata (sessionId / cwd / terminal / timestamps) | In memory, until the session is removed |
+| User prompt | In memory: the first 256 characters of the latest prompt, shown in the notch details, and the title derived from it |
+| Claude's reply | In memory: the first 120 characters. `hopet-emit` reads the end of the transcript file to find it |
+| Tool input | In memory, complete, while its permission or question card is pending |
+| Theme resources | `~/.hopet/themes/` |
+| Crash logs | Hopet collects none |
 
 #### 10.3.2 Full payloads are never persisted
 
-The raw JSON of hook input may contain sensitive data such as the **full prompt, tool_input, tool_response, file paths, transcript path**. Hopet must follow these hard rules:
+The raw JSON of hook input may contain sensitive data such as the full prompt, tool input, tool output and file paths. By default Hopet writes none of it to disk:
 
-| Data flow | Allowed to process in memory? | Allowed to write to logs/state? |
-| --- | --- | --- |
-| Full hook payload (stdin) | ✅ Temporarily | ❌ |
-| `tool_input.command / file_path` truncated to 256 chars | ✅ | ⚠️ Only at debug log level, and only if the user explicitly enables it in Behavior |
-| `tool_response` | ✅ Temporarily (only for notch bar text) | ❌ |
-| `lastPromptSnippet` 256 chars | ✅ | ❌ Kept in memory only; sessions are not persisted (see §7.3) |
-| Full prompt | ✅ Temporarily (only for injecting into the session, v0.2) | ❌ |
+- `hopet-emit` forwards only allow-listed fields (§8.4.3). Tool output (`tool_response`) is not among them, so it never reaches the app.
+- Sessions are not persisted (§7.3).
+- The app has no log file. `HopetLog` has two outputs:
+  - `info` / `warn` / `error` go to the macOS unified log (subsystem `com.hopet.app`). They report app events such as startup, hook installation and invalid settings or themes, including file paths and error texts, but nothing from hook payloads. `debug` messages are off.
+  - `trace` lines go to stderr, which is visible when the app is started from a terminal. They contain the event kind, tool, state changes, decisions, the last directory name of a new session, error texts and the first 8 characters of session and request ids. Two lines go further: `stop` prints the first 32 characters of Claude's reply, and the same-directory cleanup prints the full working directory.
 
-**Default logs record only**: `event_kind`, the first 8 characters of `sessionId` as a short id, `tool`, `timestamp`, error type, error code. **Message bodies are not logged**.
+**Exception: `hopet-emit` troubleshooting log.** `hopet-emit` writes nothing to disk by default. When the hook process environment contains `HOPET_EMIT_DEBUG=1`, it appends each outgoing envelope (which includes payload fields such as the prompt and tool input) plus terminal-detection diagnostics to `~/.hopet/logs/emit-debug.log`. The file is opened with mode 0600 and re-tightened to 0600 on every write. This is a developer opt-in set outside the app, so the app does not show that it is active.
 
-Debug logs, if a user-facing log level is added later, may record a truncated subset of payload fields; the menu bar must show a red debug badge to warn the user that sensitive data is currently being recorded.
-
-**Exception: `hopet-emit` troubleshooting log.** `hopet-emit` writes nothing to disk by default. When the hook process environment contains `HOPET_EMIT_DEBUG=1`, it appends each outgoing envelope (which includes payload fields such as the prompt and tool input) plus terminal-detection diagnostics to `~/.hopet/logs/emit-debug.log`. The file is opened with mode 0600 and re-tightened to 0600 on every write. This is a developer opt-in set outside the app, so it carries no menu bar badge.
+If a user-facing log level is added later and records payload fields, the menu bar must show a red debug badge to warn the user that sensitive data is being recorded.
 
 ### 10.4 Permissions
 
-- **Permission / AskUserQuestion answers**: go entirely through the synchronous hook socket reply channel and **require no macOS permissions** (no dependency on Accessibility / Automation).
-- **Apple Events / Automation**: not needed in v0.1 (`open -a Terminal` is no longer invoked).
-- **Notifications**: banner alerts require User Notifications authorization (falls back to NSLog when v0.x is not packaged as a .app).
-- **Free typing in a bubble to send messages to a session: not done in v0.1** (see §12.5).
+The app needs no macOS privacy permissions:
+
+- **Permission / AskUserQuestion answers** go entirely through the synchronous hook socket reply channel, with no dependency on Accessibility or Automation.
+- **Notifications**: banners are not implemented (planned for v0.2, §13). They will require User Notifications authorization.
+- **Free typing in a bubble to send messages to a session** is not done in v0.1 (see §12.5).
 
 ---
 
@@ -763,20 +606,19 @@ Debug logs, if a user-facing log level is added later, may record a truncated su
 ~/.hopet/
 ├── config.json                 # HopetConfig; keys in preferences.md §4.3
 ├── themes/
-│   └── <user-theme-id>/        # user-imported theme; built-in hopi.default is not written to disk, hard-coded at runtime
-│       ├── manifest.json       # { schemaVersion, id, name, createdAt }
-│       └── {idle,thinking,...}.gif  # one GIF for each of the 8 PetStates
+│   └── <user-theme-id>/        # user-imported theme, format in §9.1
 ├── bin/
 │   └── hopet-emit              # Swift CLI helper; every hook sends events through it
 ├── run/
-│   └── hopetd.sock             # IPC Unix socket (runtime)
-└── logs/                       # rolling logs (persisted by HopetLog)
+│   └── hopetd.sock             # IPC Unix socket (while the app runs)
+└── logs/
+    └── emit-debug.log          # only with HOPET_EMIT_DEBUG=1, see §10.3.2
 ```
 
-- The built-in Hopi theme is not written to disk — `DefaultTheme.swift` constructs the `ThemePackage` directly, with resources from `Resources/Themes/Hopi/` inside `Bundle.module`. `hopi.default` has no corresponding directory on the file system.
-- There is no `bindings.json` — since v0.x the pet is globally unique, and the theme is a single global `HopetConfig.activeThemeId` value.
-- There is no `state/sessions.json` — Session state is not persisted (see §7.3).
-- `logs/` rotates daily by default; it can be disabled or cleared in preferences.
+- `HopetPaths` owns these paths. The app creates the directories at launch.
+- The built-in Hopi theme has no directory here (§9.3), and Session state is not persisted (§7.3).
+- `emit-debug.log` is never rotated or deleted by Hopet.
+- Outside `~/.hopet`, Hopet writes its hook entries to `~/.claude/settings.json`, with a `settings.hopet.<timestamp>.bak` copy beside it before each rewrite, and keeps the visibility toggles in `UserDefaults`.
 
 ---
 
@@ -784,52 +626,51 @@ Debug logs, if a user-facing log level is added later, may record a truncated su
 
 ### 12.1 Integrating a New AI Tool
 
-1. Add a case to the `AITool` enum (or use `.custom(identifier:)`)
-2. Under `HopetHookKit`, implement a subtype of the `HookInstaller` protocol describing the config file path and fields
-3. Register `hopet-emit --tool <new-tool> --event <kind>` in settings.json / config.toml; no shell script is needed (everything goes through the helper in §8.4.1)
-4. Register the new tool in the HookInstallerView of `HopetPanel`
+Only Claude Code is supported. The event format is tool-neutral, but there is no plug-in interface; another tool means code changes:
 
-The whole process requires no changes to `HopetCore`, because Core only cares about the `StateEvent` protocol.
+1. Add a case to `AITool`, including `recognized`, which drives hook installation and the listener toggles
+2. Add its hook entries to `HookScriptTemplates` and its settings file to the `switch` statements in `HookInstaller`
+3. Add its listener preference to `HopetConfig.Listeners`
+4. Map its hooks to the existing `EventKind`s with `hopet-emit` flags; no shell script is needed (§8.4.1)
+
+The state machine, registry and aggregator need no changes. The synchronous replies do: `hopet-emit` prints Claude's `PermissionRequest` output format, and the cards rely on Claude's tool names (`AskUserQuestion`, `ExitPlanMode`).
 
 ### 12.2 Replacing the Renderer
 
-`HopetPet`'s `PetScene` and `AnimationController` are encapsulated behind the `PetRenderer` protocol:
-
-```swift
-protocol PetRenderer {
-    func play(_ state: PetState, in theme: ThemePackage)
-    var rendererView: NSView { get }
-}
-```
-
-The SpriteKit implementation is `SpriteKitPetRenderer`; `Live2DPetRenderer` and `LottiePetRenderer` can be added later, and a theme manifest can declare a `renderer` field to select one dynamically.
+`FrameAnimation` is the extension point: a new animation source is a new case plus its branch in `FrameAnimationView`, as was done for Codex pets. There is no renderer protocol; one is only worth adding when a second rendering technology (for example Live2D or Lottie) is actually planned.
 
 ### 12.3 Reserved for Cloud Sync
 
-- `config.json` and theme packages are all self-contained files; in v0.3 they can simply be synced via iCloud Drive or a user-specified sync directory.
-- Session state is not synced (it is runtime data).
+Not implemented; considered for v0.3 (§13).
+
+- `config.json` and theme packages are self-contained files, so they could be synced via iCloud Drive or a user-specified sync directory. `petPosition` is specific to one machine's displays and would have to stay local.
+- Session state would not be synced (it is runtime data).
 
 ### 12.4 Session Bubble Layout Algorithm
 
 The pet is globally unique, and the bubble column is a **vertical stack pinned above the pet's head + ScrollView** — no longer orbiting (the orbit layout easily went out of bounds at screen edges, the leader arc's visual pointer could not be hit-tested, and placing 6+ bubbles around a single seal was visually crowded). Implemented in `Sources/Hopet/Pet/PetStageView.swift`.
 
-**Layout parameters**: the estimated card heights per `pendingKind`, the number of default cards visible at once, and the spacings are constants at the top of `PetStageView`. The heights are deliberately generous first-frame estimates; the real height is measured on the next frame.
+**Layout parameters**: the estimated card heights per `pendingKind`, the number of default cards visible at once, and the spacings are constants at the top of `PetStageView`.
 
 **Arrangement rules**:
 
 1. Sorted by `Session.startedAt` descending: the newest session is at the head of the list (top), the oldest at the end (directly above the pet's head)
-2. Viewport height = `min(estimate, expandedBubbleAreaMaxHeight)`, where estimate is the sum of each bubble's estimated height by `pendingKind`
-3. When the viewport is not full, all bubbles are bottom-aligned, directly above the pet's head
-4. Once the viewport exceeds `defaultBubbleAreaMaxHeight` (about 5 default cards), the top overflows; the `PixelScrollThumb` on the right indicates this and the user scrolls up to see more
-5. When a pending card (permission / plan-approval / askUser) appears, the viewport jumps straight to `expandedBubbleAreaMaxHeight` (the space available in the pet window), then settles once GeometryReader measures the real height on the next frame
+2. Viewport height = `min(estimate, maxBubbleViewportHeight)`, where estimate is the sum of each bubble's estimated height by `pendingKind` plus spacing. The bound is the larger of the default cards visible at once and one plan-approval card
+3. The viewport uses only the estimate, never the measured height: feeding the measurement back made the two drive each other and cut off the top card. The estimates are deliberately generous for the same reason. The measured height only drives the scroll thumb and re-scrolling
+4. When the content is shorter than the viewport, all bubbles are bottom-aligned, directly above the pet's head
+5. When it is taller, the top overflows; the `PixelScrollThumb` on the right indicates this and the user scrolls up to see more
+6. When a pending card appears, the list scrolls to it; with several, to the one of the newest session. Otherwise it stays at the oldest bubble
+7. The window height follows the viewport, with the pet pinned to the bottom, so an empty bubble area never keeps the pet out of the upper half of the screen
 
-**Leader highlight**: the bubble corresponding to `PetInstance.drivenBySessionId` has `isLeader = true` and is rendered by `SessionBubbleView` itself (thicker border + state color); other bubbles use a normal border.
+**Leader highlight**: the bubble of `PetInstance.drivenBySessionId` gets a slightly thicker border than the others.
 
-**Default card**: title (or cwd placeholder) + `lastAssistantMessage` as the second line + state badge + `stateDurationPhrase` ("running 3s" / "5m ago"). The top-right corner always has a ✕ for manually clearing zombie bubbles — if a truly live session is closed by mistake, the next state event cold-rebuilds it.
+**Default card**: directory and title in the first line, with a `stateDurationPhrase` ("running 3s" / "5m ago") on the right; `lastAssistantMessage` in the second line, or the state label when there is none. The ✕ in the top-right corner clears zombie bubbles — if a live session is closed by mistake, its next event that starts a flow (§6.5) brings it back.
 
-**When a Permission is triggered**: the bubble adaptively renders as a decision card, showing the tool name + command/path preview + Allow / Deny / Ask (Ask means "hand off to the terminal", letting Claude use its own TUI prompt). The `ExitPlanMode` tool uses a separate plan-approval card that carries the trimmed plan markdown and a "custom feedback" input field (written back as the deny reason). Decisions are written back synchronously through the pending hook socket.
+**When a Permission is triggered**: the bubble becomes a decision card with the tool name, the complete tool input (scrollable, with invisible characters made visible) and Deny / Handoff / Allow. Handoff sends `ask`, so Claude uses its own terminal prompt. `ExitPlanMode` gets a plan-approval card instead, with the plan markdown and a feedback field whose text is sent as the deny reason.
 
-**When AskUserQuestion is triggered**: the bubble adaptively renders as an answer card, showing Claude's question + option buttons (from `tool_input.options`) + a custom text field; multiple questions are answered page by page, and with `multiSelect` a set of checked options is maintained and joined on submit. Submitting the last page replies once with `{ behavior: "allow", updatedInput: { questions, answers } }`, and Claude gets the result directly (no reliance on PTY injection or terminal automation; works across all hosts).
+**When AskUserQuestion is triggered**: the bubble becomes an answer card with Claude's question, its options and a custom text field. Multiple questions are answered page by page; a `multiSelect` question has checkboxes instead of the text field, and the checked labels are joined on submit. Submitting the last page sends a single `allow` reply whose `updatedInput` is the original tool input plus `answers`, so Claude gets the result directly (no reliance on PTY injection or terminal automation; works across all hosts). ✕ hands the question back to Claude's own prompt.
+
+The notch offers the same decisions for the leader session (§5.4).
 
 ### 12.5 About "free-form message input in bubbles" — a feature not done in v0.1
 
@@ -870,22 +711,23 @@ Both are left for evaluation in later versions. The v0.1 boundary is clear:
 - [x] Claude Code hooks (which ones: [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks))
 - [x] Built-in Hopi theme (8 state animations with 21 or 28 frames; sprite sheets sliced by `scripts/build-pet-animation.py`)
 - [x] Single global PetInstance + SwiftUI frame animation + aggregated state switching
-- [x] SessionBubble rendering: **vertical stack pinned above the pet's head + ScrollView**, cwd / title / state / stateDurationPhrase, leader highlight, automatic expansion for Permission / AskUser / ExitPlanMode
+- [x] SessionBubble rendering: **vertical stack pinned above the pet's head + ScrollView**, directory / title / state / duration, leader highlight, automatic expansion for Permission / AskUser / ExitPlanMode
 - [x] NotchWindow collapsed / expanded states + fallback top bar on models without a notch (`notch.fallbackBarEnabled`)
-- [x] **PermissionRequest bubble decisions**: Allow / Deny / Ask (synchronous reply over the hook socket)
+- [x] **PermissionRequest bubble decisions**: Allow / Deny / Handoff (synchronous reply over the hook socket)
 - [x] **AskUserQuestion bubble answers**: option buttons + custom text + multiSelect set (hook reply carries `updatedInput.answers`)
 - [x] **ExitPlanMode bubble plan-approval**: plan markdown display + Approve / keep planning (custom feedback as the deny reason)
-- [x] Preferences panel with 6 tabs: Overview / Themes / Appearance / Hooks / Behavior / About
+- [x] Preferences panel (tabs: [preferences.md §2](./preferences.md))
 - [x] HopetConfig persistence (keys: [preferences.md §4.3](./preferences.md#43-preference-keys))
-- [x] User theme import (manifest.json + 8 GIFs; supports automatic scanning of folders / `.zip`)
-- [x] Pixel-art visual system (PixelChrome / PixelPalette / PixelTabBar / PixelToggle / PixelSegmentedControl / PixelDropSlot / PixelScrollThumb / PixelGridBackground)
-- [x] One-click hook install / uninstall + HookDoctor
+- [x] User theme import (8 GIFs or a Codex pet; supports automatic scanning of folders / `.zip`)
+- [x] Pixel-art visual system ([preferences.md §11](./preferences.md))
+- [x] Automatic hook install at launch + HookDoctor
 - [x] Listener soft-mute toggle (hook files untouched; events are silently dropped in EventRouter)
 
 **Not yet delivered in v0.1 (does not block release, but recorded)**:
 
 - ⛔ Onboarding wizard (planned in features.md §8.1, not implemented)
-- ⛔ Notification Center banners (UserNotifications is not registered)
+- ⛔ Notification Center banners (no UserNotifications code exists)
+- ⛔ Hook uninstall in the UI (`HookInstaller.uninstall` exists, but nothing calls it)
 - ⛔ Shortcut recording / global shortcuts (features.md §7)
 - ⛔ Session recovery on app restart (explicitly abandoned, see §7.3)
 
@@ -901,7 +743,7 @@ Both are left for evaluation in later versions. The v0.1 boundary is clear:
 
 - [ ] Route MCP `Elicitation` / `ElicitationResult` to ask_user / ask_user_resolved
 - [ ] Evaluate the two candidate paths for "injecting messages from bubbles into an existing session" (PTY wrapper / IDE extension) and ship one
-- [ ] Actually wire up Notification Center banners (Permission / AskUser / Completed / Error categories)
+- [ ] Notification Center banners (Permission / AskUser / Completed / Error categories)
 - [ ] Onboarding wizard + permission guidance
 - [ ] `hopet` CLI companion (doctor / theme / send)
 - [ ] Sparkle 2 + EdDSA signing
