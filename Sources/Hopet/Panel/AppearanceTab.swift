@@ -35,7 +35,7 @@ struct AppearanceTab: View {
         switch configStore.current.appearance {
         case .light:  return "Force Light. App ignores system appearance changes."
         case .dark:   return "Force Dark. App ignores system appearance changes."
-        case .system: return "Follow System. Pet, notch, and panels switch with macOS."
+        case .system: return "Follow System. Bubbles and panels switch with macOS; the notch bar stays black."
         }
     }
 }

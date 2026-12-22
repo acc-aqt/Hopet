@@ -423,7 +423,7 @@ private struct ThemeImportHelpContent: View {
 
             Text("GIF requirements")
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            Text("Real GIF format (not just a renamed file) with at least one frame. Files with non-GIF content or unrecognized names are reported in the import panel.")
+            Text("Use real GIF files with at least one frame. Hopet does not detect other image formats renamed to .gif: they are accepted but may not animate. GIFs with unrecognized names are reported in the import panel.")
                 .font(.system(size: 10, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
