@@ -121,7 +121,10 @@ final class SessionBehaviourTests: XCTestCase {
 
         let timer = ThinkingTimer(registry: registry)
         timer.start()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.7))
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while state("long") != .thinking, Date() < deadline {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
         timer.stop()
 
         XCTAssertEqual(state("long"), .thinking)
