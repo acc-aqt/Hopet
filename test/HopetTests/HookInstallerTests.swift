@@ -81,6 +81,40 @@ final class HookInstallerTests: XCTestCase {
                        ["say failed", "\(emitPath) --tool claude-code --event stop_failure"])
     }
 
+    func testInstallKeepsUserCommandThatSharesAGroupWithHopet() throws {
+        try writeSettings(mixedGroupSettings)
+
+        try installer.install(.claudeCode)
+
+        let groups = try hookGroups(in: readSettings(), key: "Stop")
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertEqual(groups[0] as NSDictionary, userPartOfMixedGroup)
+        XCTAssertEqual(try hookCommands(in: readSettings(), key: "Stop"),
+                       ["say done", "\(emitPath) --tool claude-code --event stop"])
+    }
+
+    func testRetiredHookIsOutdatedAndReinstallRemovesIt() throws {
+        try installer.install(.claudeCode)
+        try addRetiredNotificationHook(alongside: [])
+        XCTAssertFalse(installer.isUpToDate(.claudeCode))
+
+        try installer.install(.claudeCode)
+
+        XCTAssertTrue(installer.isUpToDate(.claudeCode))
+        let hooks = try XCTUnwrap(readSettings()["hooks"] as? [String: Any])
+        XCTAssertNil(hooks["Notification"])
+    }
+
+    func testReinstallKeepsUserHooksUnderARetiredEvent() throws {
+        try installer.install(.claudeCode)
+        try addRetiredNotificationHook(alongside: ["say ping"])
+
+        try installer.install(.claudeCode)
+
+        XCTAssertTrue(installer.isUpToDate(.claudeCode))
+        XCTAssertEqual(try hookCommands(in: readSettings(), key: "Notification"), ["say ping"])
+    }
+
     func testInstallRefusesInvalidJSONAndLeavesFileUntouched() throws {
         let original = "{\"hooks\": {\"Stop\": [ // half-edited\n"
         try writeSettings(original)
@@ -121,6 +155,16 @@ final class HookInstallerTests: XCTestCase {
         XCTAssertEqual((json["hooks"] as? [String: Any])?.keys.sorted(), ["Stop"])
     }
 
+    func testUninstallKeepsUserCommandThatSharesAGroupWithHopet() throws {
+        try writeSettings(mixedGroupSettings)
+
+        try installer.uninstall(.claudeCode)
+
+        XCTAssertFalse(installer.isInstalled(.claudeCode))
+        let groups = try hookGroups(in: readSettings(), key: "Stop")
+        XCTAssertEqual(groups as NSArray, [userPartOfMixedGroup])
+    }
+
     func testUninstallRefusesInvalidJSONAndLeavesFileUntouched() throws {
         let original = "not json"
         try writeSettings(original)
@@ -150,10 +194,38 @@ final class HookInstallerTests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// One group holding a user command and a Hopet command, with keys of its own.
+    private var mixedGroupSettings: String {
+        """
+        {"hooks": {"Stop": [{"matcher": "Bash", "note": "mine", "hooks": [
+            {"type": "command", "command": "say done", "timeout": 5},
+            {"type": "command", "command": "\(emitPath) --tool claude-code --event stop"}
+        ]}]}}
+        """
+    }
+
+    private let userPartOfMixedGroup: NSDictionary = [
+        "matcher": "Bash",
+        "note": "mine",
+        "hooks": [["type": "command", "command": "say done", "timeout": 5]],
+    ]
+
     private func writeSettings(_ text: String) throws {
         try FileManager.default.createDirectory(at: settings.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         try Data(text.utf8).write(to: settings)
+    }
+
+    /// Adds the `Notification` registration that earlier Hopet versions wrote (hooks-and-priority.md §1.1 note 1).
+    private func addRetiredNotificationHook(alongside userCommands: [String]) throws {
+        let retired = "\(emitPath) --tool claude-code --event permission_ask --require notification_type=permission_prompt"
+        var json = try readSettings()
+        var hooks = try XCTUnwrap(json["hooks"] as? [String: Any])
+        hooks["Notification"] = (userCommands + [retired]).map { command in
+            ["hooks": [["type": "command", "command": command]]]
+        }
+        json["hooks"] = hooks
+        try JSONSerialization.data(withJSONObject: json).write(to: settings)
     }
 
     private func readSettings() throws -> [String: Any] {
@@ -161,10 +233,13 @@ final class HookInstallerTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
-    private func hookCommands(in json: [String: Any], key: String) throws -> [String] {
+    private func hookGroups(in json: [String: Any], key: String) throws -> [[String: Any]] {
         let hooks = try XCTUnwrap(json["hooks"] as? [String: Any])
-        let entries = try XCTUnwrap(hooks[key] as? [[String: Any]])
-        return entries.flatMap { entry in
+        return try XCTUnwrap(hooks[key] as? [[String: Any]])
+    }
+
+    private func hookCommands(in json: [String: Any], key: String) throws -> [String] {
+        try hookGroups(in: json, key: key).flatMap { entry in
             (entry["hooks"] as? [[String: Any]] ?? []).compactMap { $0["command"] as? String }
         }
     }

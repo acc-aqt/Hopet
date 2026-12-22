@@ -47,15 +47,17 @@ public final class HookInstaller {
     }
 
     /// Whether the settings file holds exactly the commands this version registers.
-    /// False for hooks written by an older Hopet, which must be reinstalled to pick up routing changes.
+    /// False for hooks written by an older Hopet, including those under events no longer registered: they must be
+    /// reinstalled to pick up routing changes.
     public func isUpToDate(_ tool: AITool) -> Bool {
         switch tool {
         case .claudeCode:
             guard let json = try? readClaudeSettings(),
                   let hooks = json["hooks"] as? [String: Any] else { return false }
-            return HookScriptTemplates.claudeHooks(emitPath: emitPath).allSatisfy { key, expected in
+            let expected = HookScriptTemplates.claudeHooks(emitPath: emitPath)
+            return Set(hooks.keys).union(expected.keys).allSatisfy { key in
                 let installed = (hooks[key] as? [Any] ?? []).filter(isHopetEntry)
-                return commands(in: installed) == commands(in: expected)
+                return commands(in: installed) == commands(in: expected[key] ?? [])
             }
         case .custom:
             return false
@@ -103,15 +105,10 @@ public final class HookInstaller {
         var json = try readClaudeSettings()
         try backup(claudeSettings)
 
-        var hooks = (json["hooks"] as? [String: Any]) ?? [:]
-        let hopetEntries = HookScriptTemplates.claudeHooks(emitPath: emitPath)
-
-        for (key, hopetItems) in hopetEntries {
-            var existing = (hooks[key] as? [Any]) ?? []
-            // Remove entries Hopet previously wrote under the same key to avoid duplicate appends.
-            existing = existing.filter { !isHopetEntry($0) }
-            existing.append(contentsOf: hopetItems)
-            hooks[key] = existing
+        // Remove what Hopet previously wrote under any event, so nothing is duplicated and retired hooks go away.
+        var hooks = removingHopetCommands(from: (json["hooks"] as? [String: Any]) ?? [:])
+        for (key, hopetItems) in HookScriptTemplates.claudeHooks(emitPath: emitPath) {
+            hooks[key] = ((hooks[key] as? [Any]) ?? []) + hopetItems
         }
         json["hooks"] = hooks
 
@@ -122,19 +119,11 @@ public final class HookInstaller {
 
     private func uninstallClaude() throws -> URL {
         var json = try readClaudeSettings()
-        guard var hooks = json["hooks"] as? [String: Any] else {
+        guard let installed = json["hooks"] as? [String: Any] else {
             return claudeSettings
         }
         try backup(claudeSettings)
-        for (key, value) in hooks {
-            guard let arr = value as? [Any] else { continue }
-            let filtered = arr.filter { !isHopetEntry($0) }
-            if filtered.isEmpty {
-                hooks.removeValue(forKey: key)
-            } else {
-                hooks[key] = filtered
-            }
-        }
+        let hooks = removingHopetCommands(from: installed)
         if hooks.isEmpty {
             json.removeValue(forKey: "hooks")
         } else {
@@ -174,10 +163,33 @@ public final class HookInstaller {
     private func isHopetEntry(_ any: Any) -> Bool {
         guard let dict = any as? [String: Any],
               let inner = dict["hooks"] as? [Any] else { return false }
-        return inner.contains { item in
-            guard let one = item as? [String: Any],
-                  let cmd = one["command"] as? String else { return false }
-            return cmd.contains(HookScriptTemplates.hopetMarker)
+        return inner.contains(where: isHopetCommand)
+    }
+
+    private func isHopetCommand(_ any: Any) -> Bool {
+        guard let cmd = (any as? [String: Any])?["command"] as? String else { return false }
+        return cmd.contains(HookScriptTemplates.hopetMarker)
+    }
+
+    private func removingHopetCommands(from hooks: [String: Any]) -> [String: Any] {
+        hooks.compactMapValues { value in
+            guard let entries = value as? [Any] else { return value }
+            let kept = removingHopetCommands(from: entries)
+            return kept.isEmpty ? nil : kept
+        }
+    }
+
+    /// A group can mix Hopet's commands with the user's own, so only the commands are removed;
+    /// the group goes only when nothing is left in it.
+    private func removingHopetCommands(from entries: [Any]) -> [Any] {
+        entries.compactMap { entry in
+            guard isHopetEntry(entry),
+                  var group = entry as? [String: Any],
+                  let inner = group["hooks"] as? [Any] else { return entry }
+            let kept = inner.filter { !isHopetCommand($0) }
+            guard !kept.isEmpty else { return nil }
+            group["hooks"] = kept
+            return group
         }
     }
 
