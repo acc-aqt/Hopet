@@ -1,6 +1,6 @@
 import Foundation
 
-/// IPC protocol event types, mapping 1:1 to hooks-and-priority.md §1.1.
+/// IPC protocol event types. Which hook sends which: hooks-and-priority.md §1.
 public enum EventKind: String, Codable, Sendable {
     case sessionStart    = "session_start"
     case sessionEnd      = "session_end"

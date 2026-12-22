@@ -1,8 +1,6 @@
-# Hopet Detailed Feature Specification v0.1
+# Hopet Detailed Feature Specification
 
-> Version: 0.1 (initial draft)
-> Last updated: 2026-04-24
-> Status: Draft — delivered together with [architecture.md](./architecture.md)
+> This document explains the user-facing behavior and the reasoning behind it. The [README](../README.md#features) owns the list of shipped features; code owns the facts, see [hooks-and-priority.md §4](./hooks-and-priority.md#4-fact-ownership).
 
 ---
 
@@ -57,7 +55,7 @@
 | `hopet` CLI | ⛔ | ✅ | ✅ |
 | Auto-update (Sparkle + EdDSA) | ⛔ | ✅ | ✅ |
 
-> Legend: `✅` = delivered; `⚠️` = in progress / limited; `⛔` = explicitly not delivered in this release (aligned with architecture.md §1.2 / §13).
+> Legend: `✅` = delivered; `⚠️` = in progress / limited; `⛔` = explicitly not delivered in this release (planned scope: architecture.md §13).
 
 ### 2.2 Non-Functional Requirements
 
@@ -73,24 +71,17 @@
 
 ### 3.1 State Awareness and Animation Mapping
 
-Complete mapping of the eight states (using the built-in "Hopi" baby seal theme as the example). The **Priority** column decides which state is shown when multiple sessions are aggregated into the single pet (lower number = higher priority; see [hooks-and-priority.md §2](./hooks-and-priority.md#2-petstate-priority)):
+Each `PetState` has one animation in the active theme; §4.1 describes the built-in Hopi ones. The other facts about a state have their own owners:
 
-| Priority | PetState | Trigger event | Pet animation (Hopi) | Notch bar text | Notification | v0.1 |
-| --- | --- | --- | --- | --- | --- | --- |
-| **P0** | `ask-user` | Claude `PreToolUse` hook (`tool_name == AskUserQuestion`, fire-and-forget so the UI can show early) + `PermissionRequest` hook (same call, carries `requestId`, held until the user answers) | Tilts head + holds up a question-mark sign with both flippers | `❓ Waiting for your answer` | ⛔ banner placeholder | ✅ + that session's bubble auto-expands into a dialog bubble |
-| **P1** | `permission-prompt` | Claude `PermissionRequest` hook (the Notification compatibility fallback was removed to avoid double delivery) | Rears up alertly, eyes wide + flashing red exclamation mark | `⚠️ Permission needed` | ⛔ banner placeholder | ✅ |
-| **P2** | `error-interrupted` | Claude `StopFailure` hook: an API error (rate limit, auth, billing) ended the turn. Cleared by the next prompt. `PostToolUseFailure` does not change state, since non-zero exits from commands like `grep` / `head` are routine | Slumps into a limp mochi blob + small lightning bolt | `Interrupted` | Configurable | ✅ |
-| **P3** | `tool-use` | Claude `PreToolUse` hook (`tool_name != AskUserQuestion`) | Wears round glasses and flips through a book / tool icons float beside its flipper | `Running tool…` | — | ✅ |
-| **P4** | `thinking` | responding lasts ≥ 8 s (actively decided by `ThinkingTimer`, no corresponding hook) | Rests chin on a front flipper, ellipsis bubble blinking above its head | `Thinking deeply…` | — | ✅ |
-| **P5** | `responding` | Claude `UserPromptSubmit` hook | Both front flippers alternately tap a tiny keyboard | `Responding…` | — | ✅ |
-| **P6** | `completed` | Claude `Stop` hook | Happily claps flippers + small hop (non-looping, 1 s) | `Done ✓` | Configurable | ✅ |
-| **P7** | `idle` | No active session / 2 s after completed (`CompletedDecayTimer`) | Lies propped up, blinking, body rising and falling with its breath, occasionally flapping its short tail flipper | `Idle` | — | ✅ |
+- **What triggers it**: the hook table in [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks) and `SessionStateMachine.nextState(from:event:)`; the reasoning is in [architecture.md §7.2](./architecture.md#72-transition-rationale)
+- **Which state wins across sessions**: `PetState.priority`, reasoning in [hooks-and-priority.md §2](./hooks-and-priority.md#2-petstate-priority)
+- **Notch bar text and state color**: `PetState.notchCaption` and `PetState.accentColor`
 
-**Aggregation rule**: the pet shows the **highest-priority** state among all active sessions (across all AI tools) (authoritative definition in [hooks-and-priority.md §2](./hooks-and-priority.md#2-petstate-priority)). Hopet has exactly one pet globally; it does not multiply with the number of sessions or tools. **The leader session's bubble border is highlighted**, so users can see at a glance which session the current pet state comes from.
+`ask-user` and `permission-prompt` also expand the session's bubble into a card (§3.5.4).
+
+**Aggregation rule**: the pet shows the **highest-priority** state among all active sessions (across all AI tools), and the notch bar shows the same one. Hopet has exactly one pet globally; it does not multiply with the number of sessions or tools. **The leader session's bubble border is highlighted**, so users can see at a glance which session the current pet state comes from.
 
 Animation switching is handled directly by `withAnimation` in the SwiftUI view layer; there is no separate `AnimationController`.
-
-**Priority**: when several candidate states exist at the same moment, selection follows the priority `ask-user > permission-prompt > error-interrupted > tool-use > thinking > responding > completed > idle`, and the notch bar always shows only the highest-priority one.
 
 ### 3.2 Notch Display Dynamic Notch
 
@@ -252,21 +243,12 @@ Bubble border color = that session's current state color (bold for the leader, r
 
 #### 3.5.2 Visual Specs
 
-| Element | Estimated value |
+| Element | Value |
 | --- | --- |
-| Default card height | 76 pt |
-| Permission decision card | 260 pt |
-| Plan-approval card (ExitPlanMode) | 430 pt |
-| AskUserQuestion answer card | 390 pt |
-| Legacy fire-and-forget question card (legacyQuestion) | 120 pt |
-| Visible default cards (more scroll) | 5 |
-| Bubble spacing | 6 pt |
-| Bubble-to-pet spacing | 6 pt |
+| Card heights, spacing, visible cards | Constants in `PetStageView`, see [architecture.md §12.4](./architecture.md#124-session-bubble-layout-algorithm) |
 | Font | System monospaced, per preferences.md §11.4 |
 | Stroke | Hard black 1.5 pt (normal) / 2.5 pt (leader) |
 | Shadow | Blocky offset (no blur), same visual language as the bubble PixelChrome |
-
-See [architecture.md §12.4](./architecture.md#124-session-bubble-layout-algorithm) for the layout algorithm.
 
 #### 3.5.3 Leader Highlight
 
@@ -442,7 +424,7 @@ When clicking "Hooks → Claude Code → Install" in the panel:
 
 1. Read `~/.claude/settings.json`. A missing or empty file is treated as `{}` and created on write. If the file exists but is not a JSON object (syntax error, unreadable, top level not an object), **abort**: the file is left byte-for-byte unchanged and the reason is shown in the Hooks tab and in `HookDoctor` output
 2. Back it up to `~/.claude/settings.hopet.<timestamp>.bak`. If the backup fails, **abort** without writing
-3. Merge the hook entries listed in architecture doc 8.4; when a hook with the same name already exists, **append** (keeping the user's existing hooks)
+3. Merge the hook entries from `HookScriptTemplates.claudeHooks(emitPath:)` (routing explained in [architecture.md §8.4.2](./architecture.md#842-hook-registration-and-routing)); when a hook with the same name already exists, **append** (keeping the user's existing hooks)
 4. Before the merge, the app copies `hopet-emit` from the bundle resources to `~/.hopet/bin/hopet-emit` and `chmod +x`; a failed copy skips the install (`SceneRouter.installIfNeeded`)
 5. Call `HookDoctor`:
    - settings.json syntax is valid
@@ -474,24 +456,7 @@ When clicking "Hooks → Claude Code → Install" in the panel:
 
 ## 6. Preferences Reference
 
-The actual on-disk schema lives in `Sources/Hopet/Core/HopetConfig.swift`, consistent with [preferences.md §4.3](./preferences.md). `~/.hopet/config.json` currently holds only these keys:
-
-| Key | Type | Default | Description |
-| --- | --- | --- | --- |
-| `version` | Int | 1 | Schema version; an unknown version falls back entirely to defaults with a warning |
-| `appearance` | Enum | `system` | `light` / `dark` / `system`; switching takes effect immediately (`NSApp.appearance`) |
-| `activeThemeId` | String | `hopi.default` | Current theme id; if at launch it points to a nonexistent theme (after the user deletes its directory), falls back to `hopi.default` and writes it back |
-| `listeners.claudeCode` | Bool | `true` | Claude Code listener soft mute; when off, EventRouter silently drops events and SceneRouter clears bubbles with no pending item; hook files are untouched |
-
-The following UI visibility preferences are deliberately kept in `UserDefaults` and not in `~/.hopet/config.json`:
-
-| Key | Type | Default | Description |
-| --- | --- | --- | --- |
-| `pet.visible` | Bool | `true` | Single source of truth for the Overview / menu bar toggle; `SceneRouter` shows/hides the pet window in real time |
-| `notch.enabled` | Bool | `true` | Single source of truth for Overview / Behavior Notch; `SceneRouter` shows/hides the notch bar in real time |
-| `notch.fallbackBarEnabled` | Bool | `false` | Toggle for the fallback top bar on displays without a physical notch; can only appear when `notch.enabled = true`; `SceneRouter` recomputes immediately on change |
-
-Other keys listed in earlier docs, such as `general.launchAtLogin` / `pet.snapToEdge` / `pet.maxConcurrent` / `bubble.preferredTerminal` / `bubble.recordPromptSummary` / `notifications.*` / `advanced.logLevel`, are not implemented and have no controls in Preferences. They will be added to the HopetConfig schema if they land.
+Every preference key, with type, default and meaning, is listed in [preferences.md §4.3](./preferences.md#43-preference-keys). That is the only key table; do not copy it here.
 
 ---
 
@@ -594,4 +559,4 @@ The full scope of v0.2 / v0.3 is maintained in [architecture.md §13](./architec
 ## Related Documents
 
 - For technical implementation details, see [architecture.md](./architecture.md)
-- Protocol/schema/script samples are in the appendices of architecture.md, chapters 8 and 9
+- Protocol/schema/script samples are in the appendices, architecture.md §8 and §9

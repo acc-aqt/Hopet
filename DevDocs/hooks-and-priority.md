@@ -1,10 +1,8 @@
-# Hopet Hook Mapping and State Priority v0.1
+# Hopet Hook Mapping and State Priority
 
-> Version: 0.1 (initial draft)
-> Last updated: 2026-04-26
-> Data source: [Claude Code Hooks official documentation](https://code.claude.com/docs/en/hooks) (fetched 2026-04-26)
+> Data source for the §1 hook list: [Claude Code Hooks official documentation](https://code.claude.com/docs/en/hooks) (fetched 2026-04-26)
 
-This file is an extended appendix to [architecture.md](./architecture.md) §7 (state machine) and §8 (IPC protocol), and covers in one place:
+This file explains how Hopet uses the Claude Code hooks and why states rank the way they do. It extends the state machine ([architecture.md §7](./architecture.md#7-session-state-machine)) and the IPC protocol ([architecture.md §8](./architecture.md#8-appendix-a-ipc-protocol)). Which Swift symbol owns which fact is listed in §4. Covered here:
 
 1. The full list of Claude Code hook events and their semantics
 2. Hopet's handling strategy for each hook (subscribe / ignore / which `EventKind` it routes to)
@@ -15,7 +13,7 @@ This file is an extended appendix to [architecture.md](./architecture.md) §7 (s
 
 ## 1. Complete Set of Claude Code Hooks
 
-The table below lists every hook Claude Code currently publishes, per the official docs, and marks Hopet's v0.1 / v0.2 handling strategy.
+The table below lists every hook Claude Code publishes, per the official docs, and marks how Hopet handles it. For the subscribed hooks, `HookScriptTemplates.claudeHooks(emitPath:)` owns the registration and its flags.
 
 | # | Hook name | When it fires | Key stdin fields | Can block? | Hopet v0.1 |
 | -- | --- | --- | --- | --- | --- |
@@ -50,20 +48,8 @@ The table below lists every hook Claude Code currently publishes, per the offici
 
 ### 1.1 Subscribed Claude Code Hooks
 
-```
-SessionStart → session_start
-SessionEnd → session_end
-UserPromptSubmit → user_prompt
-PreToolUse → ask_user (when tool_name=AskUserQuestion) | pre_tool_use (otherwise)
-PostToolUse → ask_user_resolved (when tool_name=AskUserQuestion) | post_tool_use (otherwise)
-PostToolUseFailure → error
-PermissionRequest → permission_ask
-Stop → stop
-StopFailure → stop_failure
-```
+Rows marked ✅ in the §1 table are subscribed. The registrations, including the `--require` / `--exclude` routing flags, are owned by `HookScriptTemplates.claudeHooks(emitPath:)` in `Sources/Hopet/HookKit/HookScriptTemplates.swift`; why AskUserQuestion is routed separately is explained in [architecture.md §8.4.2](./architecture.md#842-hook-registration-and-routing).
 
-> Authoritative source: `claudeHooks(emitPath:)` in `Sources/Hopet/HookKit/HookScriptTemplates.swift`.
->
 > Note 1: Earlier versions also registered `Notification --require notification_type=permission_prompt` as a compatibility fallback for `PermissionRequest`; in practice it fired concurrently with `PermissionRequest`, delivering the same permission request twice, so it was removed entirely.
 >
 > Note 2: the two failure hooks use distinct events because they mean different things. `PostToolUseFailure` → `error` includes non-zero exits from commands like `grep`/`head` and fires far too often; switching the seal to `error-interrupted` every time would make users think the session had failed, so `error` only triggers `cancelPending` (clearing any pending permission/answer bubble) and leaves the `PetState` unchanged. `StopFailure` → `stop_failure` means the turn really is over: it also clears pending bubbles and moves the session to `errorInterrupted` until the next `user_prompt` or `session_start`.
@@ -78,27 +64,27 @@ Codex was removed as a session source: the Claude-only fork needs no `~/.codex` 
 
 ## 2. PetState Priority
 
-In the new design the pet is a **single global instance**: all active sessions of all AI tools share one pet, and the pet's displayed `aggregatedState` equals the state of the **highest-priority** session among all active sessions.
+The pet is a **single global instance**: all active sessions of all AI tools share one pet, and the pet's displayed `aggregatedState` equals the state of the **highest-priority** session among all active sessions.
 
-| Priority | PetState | Meaning | Rationale |
-| --- | --- | --- | --- |
-| **P0** | `askUser` | Claude called AskUserQuestion and is waiting for the user's answer | User action directly blocks session progress; must be highest |
-| **P1** | `permissionPrompt` | Claude raised a permission request | Also blocking, but slightly lower than askUser since the user can occasionally "skip" it |
-| **P2** | `errorInterrupted` | An API error (rate limit, auth, billing) ended the turn (`StopFailure`; tool failures do not count, see §1.1 note 2) | The user needs to notice, but it is already terminal and does not block the next action |
-| **P3** | `toolUse` | Running a tool | Actively doing work; needs a clear "busy" signal |
-| **P4** | `thinking` | Extended thinking (`responding` lasting ≥ 8s) | "Heavier" than a normal reply; should outrank responding |
-| **P5** | `responding` | Normal reply in progress | — |
-| **P6** | `completed` | Just finished (returns to idle after 2s) | Transient state; should not suppress real activity in other sessions |
-| **P7** | `idle` | Idle | Fallback |
+`PetState.priority` in `Sources/Hopet/Models/PetState.swift` owns the order. The table lists the states from highest to lowest and explains each rank.
 
-Lower number = higher priority. Hopet internally defines `func priority(_ state: PetState) -> Int` returning 0–7.
+| PetState | Meaning | Why it ranks here |
+| --- | --- | --- |
+| `askUser` | Claude called AskUserQuestion and is waiting for the user's answer | User action directly blocks session progress; must be highest |
+| `permissionPrompt` | Claude raised a permission request | Also blocking, but slightly lower than askUser since the user can occasionally "skip" it |
+| `errorInterrupted` | An API error (rate limit, auth, billing) ended the turn (`StopFailure`; tool failures do not count, see §1.1 note 2) | The user needs to notice, but it is already terminal and does not block the next action |
+| `toolUse` | Running a tool | Actively doing work; needs a clear "busy" signal |
+| `thinking` | Extended thinking (a long-lasting `responding`, see [architecture.md §7.3](./architecture.md#73-timeouts-and-degradation)) | "Heavier" than a normal reply; should outrank responding |
+| `responding` | Normal reply in progress | — |
+| `completed` | Just finished (returns to idle shortly after) | Transient state; should not suppress real activity in other sessions |
+| `idle` | Idle | Fallback |
 
 ### 2.1 Design Tradeoffs
 
 - **askUser > permissionPrompt**: both block, but AskUserQuestion is usually a Claude-initiated conversational question that the user must answer before work can continue; a permission request also blocks, but the user can at least quickly approve with "allow all" in the terminal. askUser is more urgent.
 - **errorInterrupted > toolUse**: an error is a terminal signal the user needs to notice; if another session is still in toolUse at the same time, showing the error on the pet matters more (the user immediately realizes "a session failed, go check it"), and the other session's progress signal can wait until the error is handled.
 - **completed < toolUse / responding**: when session A just finished and session B is still running, the pet should show B's active state; ranking completed higher would produce the misleading effect of "one session finishing turns the whole pet into a celebration".
-- **error-interrupted vs completed**: both mean "just ended", but the former needs a warning, hence P2; the latter is just a closing celebration, hence P6.
+- **error-interrupted vs completed**: both mean "just ended", but the former needs a warning and ranks above running work; the latter is just a closing celebration and ranks below it.
 
 ### 2.2 Tie-Break at Equal Priority
 
@@ -119,27 +105,9 @@ Pet re-aggregation is triggered whenever any session's `currentState` changes, a
 
 ### 3.2 Algorithm
 
-```swift
-func recomputeAggregatedState() {
-    let sessions = registry.activeSessions     // active sessions across all AI tools
-    guard !sessions.isEmpty else {
-        pet.aggregatedState = .idle             // no active sessions → idle
-        pet.drivenBySessionId = nil
-        return
-    }
+`PetAggregator.recompute()` in `Sources/Hopet/Core/PetAggregator.swift` owns the algorithm: sort the active sessions by `PetState.priority`, break ties per §2.2, and let the first one (the leader) drive the pet. With no active session the pet is `idle` and has no leader.
 
-    let sorted = sessions.sorted { a, b in
-        let pa = priority(a.currentState)
-        let pb = priority(b.currentState)
-        if pa != pb { return pa < pb }
-        if a.stateSince != b.stateSince { return a.stateSince > b.stateSince }
-        return a.id < b.id
-    }
-    let leader = sorted.first!
-    pet.aggregatedState = leader.currentState
-    pet.drivenBySessionId = leader.id
-}
-```
+The leader is recomputed from all sessions on every trigger rather than updated incrementally: the session count is small, and a full recompute cannot drift from the registry.
 
 ### 3.3 Edge Cases
 
@@ -148,7 +116,7 @@ func recomputeAggregatedState() {
 | All sessions evicted | Pet → `idle` (keeps its position, does not disappear), but all bubbles are removed along with their sessions |
 | A single session briefly flashes `completed` (2s timer) | The pet shows the completed celebration only if that session is the leader; otherwise the pet keeps the leader's state and that session's bubble plays its own completion animation |
 | A new session is `idle` at the moment it connects (session_start) | Does not affect pet aggregation (idle has the lowest priority) |
-| Another session completes (completed) while the pet is in P0 askUser | The pet stays in askUser; the completed session's bubble plays its own small celebration and returns to idle after 2s |
+| Another session completes (completed) while the pet is in askUser | The pet stays in askUser; the completed session's bubble plays its own small celebration and returns to idle after 2s |
 | When AskUserQuestion fires | That session's bubble auto-expands into an answer card; after the user answers, `updatedInput.answers` is returned synchronously through the suspended PermissionRequest hook, working across all terminal hosts (see [features.md §3.4.2](./features.md)) |
 | A subagent triggers a synchronous hook (permission_ask / ask_user) | `hopet-emit` recognizes subagent markers such as `parent_session_id` / `agent_id` and tags the event with `isSubagent=true`; `EventRouter` finds the main session with the same `transcript_path` and reroutes the event to it — the bubble always stays on the main session the user can see, and the subagent never creates its own bubble |
 
@@ -160,8 +128,22 @@ func recomputeAggregatedState() {
 
 ---
 
-## 4. Synchronization and Versioning
+## 4. Fact Ownership
 
-- This file, `architecture.md` §7, and `features.md` §3.1 all describe priority and must stay consistent. Any adjustment must be made in all three places.
-- Additions or removals in `EventKind` (`architecture.md` §6.4) must be reflected with v0.1 / v0.2 marks in the §1 table of this file.
-- When Claude Code officially releases a new hook, update the §1 table in this file and plan in the architecture §13 milestones whether to include it in the next release.
+Each fact has exactly one owner. For the facts below the owner is Swift code, and most have tests. Docs explain why a fact is the way it is and link to the owning symbol; they do not restate it. When a doc and its owner disagree, the owner is right and the doc needs fixing.
+
+| Fact | Owner | Tests | Rationale |
+| --- | --- | --- | --- |
+| Hook registrations and routing flags | `HookScriptTemplates.claudeHooks(emitPath:)` | `HookInstallerTests` | §1, [architecture.md §8.4.2](./architecture.md#842-hook-registration-and-routing) |
+| State priority | `PetState.priority` | `SessionBehaviourTests` | §2 |
+| Leader choice and tie-break | `PetAggregator.recompute()` | `SessionBehaviourTests` | §2.2, §3 |
+| State transitions | `SessionStateMachine.nextState(from:event:)` | `SessionBehaviourTests` | [architecture.md §7](./architecture.md#7-session-state-machine) |
+| Event kinds | `EventKind` | — | §1 |
+| Payload allow-list | `allowedKeys` in `Sources/hopet-emit/main.swift` | — | [architecture.md §8.4.3](./architecture.md#843-the-payload-allow-list) |
+| Preference keys in `config.json` | `HopetConfig` | `HopetConfigTests` | [preferences.md §4.3](./preferences.md#43-preference-keys) |
+
+Three doc tables name these facts on purpose, because their other columns exist nowhere in code. Update them in the same PR as the code:
+
+- The §1 hook table, when a hook, `EventKind` or payload field is added or removed. When Claude Code releases a new hook, add a row there and, if Hopet should subscribe, an item in [architecture.md §13](./architecture.md#13-milestone-roadmap).
+- The §2 state table, when the order changes.
+- The preference-key table in [preferences.md §4.3](./preferences.md#43-preference-keys), which is the only list of preference keys.

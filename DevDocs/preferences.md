@@ -1,6 +1,6 @@
-# Hopet · Management Panel (Preferences v0.2) Design
+# Hopet · Management Panel (Preferences) Design
 
-> This file is the source of truth for the "management panel" subsystem. Code and this document are changed in the same PR; comments reference it with section-level paths, e.g. `See preferences.md §5.3`.
+> This file explains the design of the "management panel" subsystem. Code owns the facts (see [hooks-and-priority.md §4](./hooks-and-priority.md#4-fact-ownership)); a design change updates code and this document in the same PR; comments reference it with section-level paths, e.g. `See preferences.md §5.3`.
 >
 > Relationship to `architecture.md` / `features.md`: this document does not restate the global state machine or hook protocol. It only describes the structure, data model and runtime behavior of the preferences panel (the Preferences window) reached from the menu bar.
 
@@ -107,32 +107,29 @@ public struct ThemePackage {
 
 `DefaultTheme.hopi` explicitly passes `isUserProvided: false, sourceDirectory: nil`.
 
-### §4.3 `HopetConfig` (new Codable)
+### §4.3 Preference Keys
 
-Persisted to `HopetPaths.configFile` = `~/.hopet/config.json`.
+This is the only list of preference keys. `HopetConfig` owns the keys and defaults stored in `HopetPaths.configFile` = `~/.hopet/config.json`:
 
-```jsonc
-{
-  "version": 1,
-  "appearance": "system",          // "light" | "dark" | "system"
-  "activeThemeId": "hopi.default",
-  "listeners": {
-    "claudeCode": true
-  },
-  "petPosition": [1500, 25]        // optional; written after the first drag
-}
-```
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `version` | Int | `1` | Schema version, used for migration as the schema evolves |
+| `appearance` | `light` / `dark` / `system` | `system` | Applied live (§6.4) |
+| `activeThemeId` | String | `hopi.default` | The one global theme. If it points to a theme that no longer exists, `ThemeStore` falls back to `hopi.default` and writes that back |
+| `listeners.claudeCode` | Bool | `true` | Soft mute (§11.6): hook files stay untouched, events are dropped at runtime |
+| `petPosition` | `[x, y]`, optional | absent | Bottom-left origin of the pet window in global screen coordinates, written when a drag ends (see features.md §3.3.2). Absent means the bottom right of the main screen; a position on a disconnected display is clamped back onto the main screen |
 
-Decoding is tolerant per field: a missing or invalid value falls back to that field's own default with the other fields kept, and unknown keys are ignored. A file that is not a JSON object falls back to defaults entirely.
+The visibility toggles live in `UserDefaults` instead, so the toggles in Overview, Behavior and the menu bar share one value. `SceneRouter` observes them and shows or hides the windows immediately:
 
-Field constraints:
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `pet.visible` | Bool | `true` | Shows the pet window |
+| `notch.enabled` | Bool | `true` | Shows the notch bar |
+| `notch.fallbackBarEnabled` | Bool | `false` | Shows the top bar on displays without a notch; needs `notch.enabled`. Off by default so it does not cover the menu bar |
 
-- `version`: currently fixed at `1`, used for migration as the schema evolves. An unknown version falls back entirely to defaults with `HopetLog.warn`.
-- `appearance`: only the three enum strings are accepted; unknown values fall back to `"system"`.
-- `activeThemeId`: if at launch it points to a nonexistent theme (after the user deleted the directory), fall back to `"hopi.default"`.
-- `listeners.claudeCode` defaults to `true`; written as `true` when the config is first created, matching §1.1 "Claude Code checked by default".
-- `petPosition`: optional bottom-left origin `[x, y]` of the pet window in global screen coordinates, written when a drag ends (see features.md §3.3.2). Absent means "bottom right of the main screen". A position on a disconnected display is clamped back onto the main screen.
-- `AITool.custom` is on by default, is not stored in HopetConfig and has no toggle in the Hooks tab, so future extension tools do not silently drop events.
+Decoding `config.json` is tolerant per field, so one bad value never costs the user their other settings: a missing or invalid value falls back to that field's own default and unknown keys are ignored. A file that is not a JSON object, or has an unknown `version`, falls back to defaults entirely.
+
+`AITool.custom` is always on, is not stored in `HopetConfig` and has no toggle in the Hooks tab, so future extension tools do not silently drop events.
 
 Add `Sources/Hopet/Core/HopetConfig.swift`: a pure Codable value type + static `load()` / `save()`, falling back on errors rather than throwing.
 
@@ -291,7 +288,7 @@ Add `Sources/Hopet/Pet/GIFAnimationView.swift`:
 - Decode once at startup: read all frames with `CGImageSourceCreateWithURL(url, nil)`; for each frame read:
   - `CGImageSourceCreateImageAtIndex` → `NSImage`
   - `CGImageSourceCopyPropertiesAtIndex` → `kCGImagePropertyGIFDictionary` → `kCGImagePropertyGIFUnclampedDelayTime`, falling back to `kCGImagePropertyGIFDelayTime`, then to 0.1s.
-- Cumulative frame timeline: `durations: [TimeInterval]`, `totalDuration = sum`; each tick binary-searches the current frame index using `(elapsed % totalDuration)`. This preserves the GIF's embedded variable frame delays (decision per user answer §0).
+- Cumulative frame timeline: `durations: [TimeInterval]`, `totalDuration = sum`; each tick binary-searches the current frame index using `(elapsed % totalDuration)`. This preserves the GIF's embedded variable frame delays.
 - Rendering: `TimelineView(.animation(minimumInterval: minDuration))` wrapping `Image(nsImage:)`, scaled with `.scaledToFit()`, visually consistent with `FrameAnimationView`.
 - Caching: following the existing `FrameImageCache` pattern, add `GIFFrameCache` with key = `URL.path` + `mtime` (`.modificationDate` from `FileManager.default.attributesOfItem(...)`). After deleting/re-importing a theme the mtime changes and the cache invalidates automatically, no manual invalidate needed.
 
@@ -359,7 +356,7 @@ The table below reflects the implementation status of this spec in code. `§5.3.
 Passing `swift build` is only the entry bar; UI changes must be verified locally in `swift run Hopet` per AGENTS.md §5. This section lists the acceptance script:
 
 1. **First launch**:
-   - Delete `~/.hopet/config.json` and launch the App; check that `~/.hopet/config.json` is automatically created with defaults (appearance=system, activeThemeId=hopi.default, listeners.claudeCode=true).
+   - Delete `~/.hopet/config.json` and launch the App; check that `~/.hopet/config.json` is automatically created with the defaults from §4.3.
 2. **Live appearance switching**:
    - Cycle the picker through "Light", "Dark", "System"; observe the NSPanel background, notch bar color and pet bubble (SessionBubbleView) all flip accordingly.
    - Restart and confirm the preference is restored.

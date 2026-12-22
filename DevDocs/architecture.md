@@ -1,8 +1,6 @@
-# Hopet Technical Architecture Design Document v0.1
+# Hopet Technical Architecture
 
-> Version: 0.1 (initial)
-> Last updated: 2026-04-24
-> Status: Draft — v0.1 implementation begins after review
+> This document explains why Hopet is built the way it is. Code owns the facts; see [hooks-and-priority.md §4](./hooks-and-priority.md#4-fact-ownership) for which symbol owns what.
 
 ---
 
@@ -14,29 +12,7 @@
 
 ### 1.2 Core Capabilities
 
-In the table below, v0.1 means "must ship in the MVP"; v0.2+ means designed, with interfaces reserved, but not shipped in this release.
-
-| Capability | v0.1 | v0.2+ |
-| --- | --- | --- |
-| State-aware animation (idle / responding / thinking / tool-use / permission-prompt / ask-user / completed / error-interrupted) | ✅ Full Claude Code pipeline | — |
-| Claude Code hooks integration | ✅ | ✅ |
-| Dynamic Notch on notched displays + fallback top bar on models without a notch | ✅ | ✅ |
-| Desktop pet (**one global pet**: aggregates all AI tools and all sessions) | ✅ | ✅ |
-| Session bubbles (**vertical stack pinned above the pet's head + ScrollView**, each bubble = 1 active session) | ✅ Shows cwd / title / latest reply / state badge / state duration by default | ✅ |
-| State aggregation (multiple sessions → single pet, aggregated by priority; see [hooks-and-priority.md §2](./hooks-and-priority.md#2-petstate-priority)) | ✅ | ✅ |
-| Click the pet itself → "choose directory + input" dialog → open a new terminal and launch the CLI | ⛔ Explicitly not doing this (see §12.5) | Depends on user demand |
-| Permission bubble Allow / Deny / Ask decisions | ✅ Synchronous reply over the hook socket, works across all hosts | ✅ |
-| AskUserQuestion bubble with structured answers | ✅ Via the PermissionRequest hook + `updatedInput.answers` | ✅ |
-| ExitPlanMode bubble plan-approval (plan markdown + keep-planning feedback) | ✅ | ✅ |
-| Built-in default Hopi theme | ✅ 8 states × 21 or 28 frames | ✅ |
-| User custom theme import (8 GIFs or a Codex pet sprite sheet + manifest, automatic scan of folder / `.zip`) | ✅ | ✅ |
-| `.hopettheme` zip distribution + zip slip protection | ⛔ | ⛔ v0.3+ |
-| Preferences panel (Overview / Themes / Appearance / Hooks / Behavior / About) | ✅ All 6 tabs implemented | ✅ |
-| Hook install wizard + Doctor | ✅ | ✅ |
-| Listener soft-mute toggle (leaves hook files untouched, drops events at runtime) | ✅ | ✅ |
-| Notification Center banners | ⛔ Not implemented; UserNotifications is not registered | ✅ |
-| `hopet` CLI companion | — | ✅ |
-| Sparkle auto-update | — | ✅ |
+The shipped capabilities are listed in the [README](../README.md#features), which owns that list. For the breakdown by version see [features.md §2.1](./features.md#21-feature-matrix); for planned work see §13.
 
 ### 1.3 Non-goals (v0.1)
 
@@ -153,7 +129,7 @@ flowchart TD
   1. Run `xattr -dr com.apple.quarantine /Applications/Hopet.app` in the terminal
   2. Or try opening it first (after it is blocked), then go to "System Settings → Privacy & Security" and click "Open Anyway"
 - **Homebrew distribution**: from v0.2+, possibly maintain our own tap (`brew install --cask <user>/hopet/hopet`) as circumstances allow. **No commitment to getting into the official Homebrew cask repository** — the official cask acceptance rules for unsigned apps keep changing, and acceptance depends on the signing/notarization status at that time.
-- **Known limitation (documented in the README and 8.1 Onboarding)**: with unsigned builds, TCC (Transparency, Consent and Control, the macOS permission database) forgets authorizations after each upgrade, and users must re-enable Accessibility / Automation / Notifications.
+- **Known limitation (documented in the README; a first-run page is planned in [features.md §8.1](./features.md#81-onboarding-pages-planned-for-v02))**: with unsigned builds, TCC (Transparency, Consent and Control, the macOS permission database) forgets authorizations after each upgrade, and users must re-enable Accessibility / Automation / Notifications.
 - **Auto-update** (v0.2+): Sparkle 2 (note: the Sparkle update flow for unsigned apps requires additional EdDSA signing configuration instead of code signing).
 
 ### 4.4 Dependency List
@@ -351,21 +327,9 @@ public struct StateEvent: Codable, Sendable {
     public let requestId: String?           // only needed by synchronous hooks (permission_ask / ask_user via PermissionRequest), used for writing the reply back
     public let isSubagent: Bool?            // set by hopet-emit when it detects markers such as parent_session_id / agent_id; EventRouter reroutes to the main session
 }
-
-public enum EventKind: String, Codable, Sendable {
-    case sessionStart    = "session_start"
-    case sessionEnd      = "session_end"        // SessionEnd hook, used to retire session bubbles
-    case userPrompt      = "user_prompt"
-    case preToolUse      = "pre_tool_use"
-    case postToolUse     = "post_tool_use"
-    case permissionAsk   = "permission_ask"     // PermissionRequest hook (not AskUserQuestion)
-    case askUser         = "ask_user"           // AskUserQuestion: PreToolUse path (fire-and-forget display) / PermissionRequest path (synchronous answers with requestId)
-    case askUserResolved = "ask_user_resolved"  // PostToolUse + tool_name=AskUserQuestion
-    case stop            = "stop"
-    case stopFailure     = "stop_failure"       // StopFailure: an API error ended the turn
-    case error           = "error"              // PostToolUseFailure; EventRouter only calls cancelPending and does not change PetState
-}
 ```
+
+The event kinds are owned by `EventKind` in `Sources/Hopet/Models/StateEvent.swift`; which hook sends which event is in [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks).
 
 The reverse channel (Hopet → hopet-emit) has exactly one message, `PermissionResponse`:
 
@@ -381,14 +345,14 @@ public struct PermissionResponse: Codable, Sendable {
 
 ### 6.5 PetInstance and SessionBubble
 
-**Key change (since v0.x)**: the pet is **globally unique** — all active sessions of all AI tools share the same pet. The pet's state is aggregated from all sessions (highest priority wins, see §7.4). The `SessionBubble.tool` field is kept as source metadata but no longer determines which pet it belongs to.
+**Key change (since v0.x)**: the pet is **globally unique** — all active sessions of all AI tools share the same pet. The pet's state is aggregated from all sessions (highest priority wins, see §7.5). The `SessionBubble.tool` field is kept as source metadata but no longer determines which pet it belongs to.
 
 ```swift
 struct PetInstance: Identifiable {
     let id: UUID                       // rendering instance id
     var themeId: String
     var visible: Bool
-    var aggregatedState: PetState      // highest-priority state among all active sessions (see §7.4)
+    var aggregatedState: PetState      // highest-priority state among all active sessions (see §7.5)
     var drivenBySessionId: String?     // the session currently driving the animation (its bubble is highlighted)
 }
 
@@ -470,6 +434,8 @@ Since v0.x the pet is globally unique, and so there is only one global theme val
 
 ### 7.1 State Diagram
 
+`SessionStateMachine.nextState(from:event:)` owns the transitions. It is a pure function: it takes the current state and an event and returns the next state, or nil when the event is ignored. The diagram is an overview of the main paths, not the full list.
+
 ```mermaid
 stateDiagram-v2
     [*] --> idle: session_start
@@ -504,27 +470,17 @@ stateDiagram-v2
 
 > The `error` event is **not in the state diagram**: `PostToolUseFailure` includes non-zero exits from commands such as `grep` / `head` / `ls` and fires far too often, so `error` only triggers `EventRouter.cancelPending` to clear pending permission / answer bubbles, and **the current `PetState` stays unchanged**. A turn ended by an API error arrives as the separate `stop_failure` event.
 
-### 7.2 Transition Table
+### 7.2 Transition Rationale
 
-| Current state | Event | Next state | Event source / notes |
-| --- | --- | --- | --- |
-| *(any)* | `session_start` | idle | Claude `SessionStart` hook; registers the Session and creates its bubble |
-| *(any)* | `session_end` | *(removed)* | Claude `SessionEnd` hook; removes the Session from the Registry, retires the bubble, triggers pet aggregation recomputation |
-| idle / errorInterrupted / askUser | `user_prompt` | responding | Claude `UserPromptSubmit` hook; records lastPromptSnippet |
-| responding | *(8s timeout)* | thinking | Handled by `ThinkingTimer`; no corresponding hook or event |
-| idle / responding / thinking | `pre_tool_use` | toolUse | Claude `PreToolUse` hook, **with `tool_name != "AskUserQuestion"`** (AskUserQuestion uses the `ask_user` row below). `idle → toolUse` covers cold-start scenarios (subagent reroute / hosts missing SessionStart) |
-| toolUse | `post_tool_use` | responding | Claude `PostToolUse` hook, **with `tool_name != "AskUserQuestion"`** |
-| idle / responding / thinking / toolUse | `permission_ask` | permissionPrompt | Claude `PermissionRequest` hook (no more Notification fallback, see hooks-and-priority.md §1). `idle → permissionPrompt` is the fallback for the cold-start path where the first event of an unregistered session is a permission request |
-| permissionPrompt | `post_tool_use` | responding | User clicks Allow → Claude continues the tool call → fires PostToolUse |
-| permissionPrompt | `stop` | completed | Claude ends the turn after the user's decision is applied |
-| idle / responding / thinking / toolUse | `ask_user` | askUser | Claude `PreToolUse` hook with `tool_name == "AskUserQuestion"` |
-| askUser | `ask_user_resolved` | responding | Claude `PostToolUse` hook with `tool_name == "AskUserQuestion"` |
-| askUser | `user_prompt` | responding | Fallback: the user actively sends a new prompt and PostToolUse was missed |
-| askUser | `stop` | completed | Claude ends directly while in askUser (rare, but the fallback is kept) |
-| responding / toolUse / thinking | `stop` | completed | Claude `Stop` hook |
-| completed | *(2s timeout)* | idle | Handled by `CompletedDecayTimer` |
-| *(any)* | `stop_failure` | errorInterrupted | Claude `StopFailure` hook (rate limit, auth, billing); also clears pending bubbles. Drawn only from responding in §7.1 |
-| *(any)* | `error` | *(no change, cancelPending only)* | See the note in §7.1 |
+Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook sends which event is in [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks). The transitions that are not obvious from the code:
+
+- **Leaving `idle` without a prompt** (`pre_tool_use`, `permission_ask`, `ask_user`): a cold start. A session Hopet has not seen before is created in `idle` by whichever event arrives first, for example after a subagent reroute (§7.4) or on a host that sent no `SessionStart`. Without these transitions the bubble would expand while the pet stayed idle.
+- **`user_prompt` from any state**: a new prompt proves the turn is running again. It is how `errorInterrupted` clears, and the fallback when the `PostToolUse` that should end `askUser` was missed.
+- **`stop` from `permissionPrompt` / `askUser`**: Claude can end the turn while a decision is still open, so these states must not wait for a resolution that never comes.
+- **`stop_failure` from any state**: an API error ends the turn whatever the session was doing.
+- **`error` changes nothing**: see the note in §7.1.
+- **`session_end` is not a transition**: `EventRouter` removes the session from the registry, which retires its bubble and re-aggregates the pet.
+- **Timer-driven changes** (`responding` → `thinking`, `completed` → `idle`) have no hook event and live in the timers, see §7.3.
 
 ### 7.3 Timeouts and Degradation
 
@@ -550,11 +506,11 @@ When a Claude Code subagent triggers a synchronous hook (permission_ask / ask_us
 
 The subagent itself does not create a Session or show a bubble — from the user's point of view, it is "the main session waiting for your answer". On state (non-synchronous) events, the `StateEvent.isSubagent` field is also used to drop the event outright, so the main bubble does not flicker with the subagent's toolUse.
 
-### 7.4 Aggregated Pet State (multiple sessions → single pet)
+### 7.5 Aggregated Pet State (multiple sessions → single pet)
 
 The pet is globally unique; its `aggregatedState` equals the highest-priority state among all active sessions (across tools).
 
-**Priority table, aggregation algorithm, tie-break rules, edge cases** — the single authoritative source is [hooks-and-priority.md §2 and §3](./hooks-and-priority.md#2-petstate-priority). This section only describes the Combine pipeline for triggering and broadcasting:
+The priority order, tie-break, algorithm and edge cases are covered in [hooks-and-priority.md §2 and §3](./hooks-and-priority.md#2-petstate-priority). This section only describes the Combine pipeline for triggering and broadcasting:
 
 ```
 Session.currentState changes
@@ -611,16 +567,7 @@ Hopet does not require an ack; hook scripts can simply fire and forget, and fail
     "schema":      { "const": 1 },
     "sessionId":   { "type": "string", "minLength": 1 },
     "tool":        { "enum": ["claude-code", "custom"] },
-    "event":       {
-      "enum": [
-        "session_start", "session_end",
-        "user_prompt",
-        "pre_tool_use", "post_tool_use",
-        "permission_ask",
-        "ask_user", "ask_user_resolved",
-        "stop", "stop_failure", "error"
-      ]
-    },
+    "event":       { "type": "string", "description": "raw value of EventKind" },
     "timestamp":   { "type": "string", "format": "date-time" },
     "cwd":         { "type": "string" },
     "terminalApp": { "type": "string" },
@@ -673,61 +620,23 @@ hopet-emit --tool claude-code --event pre_tool_use \
 
 The decision of "which hook subtype maps to which state" lives in settings.json and the helper flags, so the shell side has zero scripts and the rules can be revised at any time with app upgrades.
 
-#### 8.4.2 `~/.claude/settings.json` Snippet (merged automatically by HopetHookKit)
+#### 8.4.2 Hook Registration and Routing
 
-```json
-{
-  "hooks": {
-    "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event session_start" }] }
-    ],
-    "SessionEnd": [
-      { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event session_end" }] }
-    ],
-    "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event user_prompt" }] }
-    ],
-    "PreToolUse": [
-      { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event ask_user --require tool_name=AskUserQuestion" }] },
-      { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event pre_tool_use --exclude tool_name=AskUserQuestion" }] }
-    ],
-    "PostToolUse": [
-      { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event ask_user_resolved --require tool_name=AskUserQuestion" }] },
-      { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event post_tool_use --exclude tool_name=AskUserQuestion" }] }
-    ],
-    "PostToolUseFailure": [
-      { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event error" }] }
-    ],
-    "PermissionRequest": [
-      { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event permission_ask" }] }
-    ],
-    "Stop": [
-      { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event stop" }] }
-    ],
-    "StopFailure": [
-      { "hooks": [{ "type": "command", "command": "~/.hopet/bin/hopet-emit --tool claude-code --event stop_failure" }] }
-    ]
-  }
-}
-```
+`HookScriptTemplates.claudeHooks(emitPath:)` owns the entries that `HookInstaller` merges into the `hooks` dictionary of `~/.claude/settings.json`. Every entry is a plain `hopet-emit` command line (§8.4.1).
 
 **Two key routing design points**:
 
 1. **AskUserQuestion routing**: `AskUserQuestion` is a built-in Claude Code tool; every call goes through the standard `PreToolUse` / `PostToolUse` hooks, and `tool_name == "AskUserQuestion"` in the payload is a very reliable discriminator. Hopet splits each of these two hooks into two registrations: `--require` captures AskUserQuestion and routes it separately to `ask_user` / `ask_user_resolved`, and `--exclude` removes AskUserQuestion from the regular `pre_tool_use` / `post_tool_use` to avoid double-sending.
    > **Synchronous answering** for AskUserQuestion (with `requestId`, replying with `updatedInput.answers`) actually goes through the **`PermissionRequest`** hook — the `AskUserQuestion` call itself passes through Claude's permission system internally, triggering that hook with `tool_name == "AskUserQuestion"`. The `ask_user` path on `PreToolUse` is only used to show the question text in the bubble as early as possible (fire-and-forget). Both paths coexist: `PreToolUse` first puts the UI into answering mode early, then `PermissionRequest` brings the real `requestId` and `originalToolInputJSON` and waits for the user's answer to be written back.
-2. **PermissionRequest routing**: only `PermissionRequest` is registered. Earlier versions also registered `Notification + --require notification_type=permission_prompt` as a compatibility fallback, but in practice both hooks fired concurrently and double-sent the same permission event, so it was removed entirely (see hooks-and-priority.md §1, note 1).
+2. **PermissionRequest routing**: only `PermissionRequest` is registered. Earlier versions also registered `Notification + --require notification_type=permission_prompt` as a compatibility fallback, but in practice both hooks fired concurrently and double-sent the same permission event, so it was removed entirely (see hooks-and-priority.md §1.1, note 1).
 
-#### 8.4.3 About `--require` and the `payload` Field
+#### 8.4.3 The Payload Allow-List
 
-In the `StateEvent.payload` sent to the socket, `hopet-emit` **keeps only the following allowlisted fields** (from the Claude hook stdin); all other fields are dropped to reduce exposure of sensitive data:
+`hopet-emit` copies only allow-listed fields of the Claude hook stdin into `StateEvent.payload` and drops everything else, to reduce exposure of sensitive data (§10.3). The list is owned by `allowedKeys` in `Sources/hopet-emit/main.swift`.
 
-- `tool_name`, `tool_input`, `tool_input.command` (truncated to 256 chars), `tool_input.file_path`, `tool_input.question`
-- `notification_type`, `message` (truncated to 256 chars)
-- `session_id`, `cwd`, `transcript_path`
-- `parent_session_id`, `agent_id`, `subagent_id`, `subagent_type`, `agent_type` (subagent indicators)
-- `assistant_message` (when the Stop hook fires, hopet-emit extracts the start of this turn's Claude reply from `transcript_path`, trimmed + truncated to 120 chars)
-
-Authoritative source: `payloadKeyAllowlist` in `Sources/hopet-emit/main.swift`. This is consistent with the privacy boundary in §10.3.
+- String values are cut to 256 characters. The nested `tool_input` object is passed whole, because the permission card must show the complete input and the AskUserQuestion card needs the full question list.
+- The subagent markers are included so Hopet can reroute subagent events (§7.4).
+- `assistant_message` is not in the list: `hopet-emit` adds it itself for the `Stop` hook, from stdin or from the transcript.
 
 ### 8.5 Codex Hooks (removed)
 
@@ -782,7 +691,7 @@ Validation:
 - `CGImageSourceCreateWithURL` must succeed with a frame count ≥ 1
 - Any validation failure → the partial directory is deleted and rolled back
 
-The Codex pet state mapping is fixed in `CodexPetStateMapping`: `idle→idle`, `thinking→review`, `responding→running`, `tool-use→runRight`, `permission-prompt→waiting`, `ask-user→waving`, `completed→jumping`, `error-interrupted→failed`. `runLeft` only expresses the direction of movement on the desktop; Hopet does not derive direction from session state, so it is not mapped.
+The Codex pet state mapping is fixed in `CodexPetStateMapping`; [features.md §3.7.3](./features.md#373-quick-guide-to-custom-themes) gives the reasoning. `runLeft` only expresses the direction of movement on the desktop; Hopet does not derive direction from session state, so it is not mapped.
 
 ### 9.3 Built-in Hopi Theme
 
@@ -852,7 +761,7 @@ Debug logs, if a user-facing log level is added later, may record a truncated su
 
 ```
 ~/.hopet/
-├── config.json                 # HopetConfig: version / appearance / activeThemeId / listeners
+├── config.json                 # HopetConfig; keys in preferences.md §4.3
 ├── themes/
 │   └── <user-theme-id>/        # user-imported theme; built-in hopi.default is not written to disk, hard-coded at runtime
 │       ├── manifest.json       # { schemaVersion, id, name, createdAt }
@@ -904,19 +813,7 @@ The SpriteKit implementation is `SpriteKitPetRenderer`; `Live2DPetRenderer` and 
 
 The pet is globally unique, and the bubble column is a **vertical stack pinned above the pet's head + ScrollView** — no longer orbiting (the orbit layout easily went out of bounds at screen edges, the leader arc's visual pointer could not be hit-tested, and placing 6+ bubbles around a single seal was visually crowded). Implemented in `Sources/Hopet/Pet/PetStageView.swift`.
 
-**Layout parameters** (matching the code constants):
-
-| Parameter | Default |
-| --- | --- |
-| Estimated default card height `defaultBubbleHeight` | 76 pt |
-| Estimated Permission card height | 260 pt |
-| Estimated plan-approval card height | 430 pt |
-| Estimated AskUserQuestion card height | 390 pt |
-| Old fire-and-forget question card | 120 pt |
-| Simultaneously visible in the default scenario `maxVisibleBubbles` | 5 (scrolling starts from the 6th) |
-| Bubble spacing `interBubbleSpacing` | 6 pt |
-| Bubble-to-pet gap `bubbleToPetGap` | 6 pt |
-| Pet window height | `PetWindow.stageSize.height` (constant in PetWindowController) |
+**Layout parameters**: the estimated card heights per `pendingKind`, the number of default cards visible at once, and the spacings are constants at the top of `PetStageView`. The heights are deliberately generous first-frame estimates; the real height is measured on the next frame.
 
 **Arrangement rules**:
 
@@ -962,7 +859,7 @@ Both are left for evaluation in later versions. The v0.1 boundary is clear:
 
 ## 13. Milestone Roadmap
 
-> Scope matches the capability table in §1.2; any scope change must update both places.
+> This section owns planned scope. What has shipped is owned by the [README](../README.md#features).
 
 ### v0.1 (MVP — completed)
 
@@ -970,7 +867,7 @@ Both are left for evaluation in later versions. The v0.1 boundary is clear:
 
 - [x] Core: SocketServer + FrameCodec + EventRouter + SessionRegistry + SessionStateMachine + PetAggregator + ThinkingTimer + CompletedDecayTimer
 - [x] `hopet-emit` Swift CLI helper: length-prefixed JSON frames, allowlist field filtering, Stop hook extracts `assistant_message` from the transcript
-- [x] Claude Code hooks: SessionStart / SessionEnd / UserPromptSubmit / Pre&PostToolUse (including AskUserQuestion `--require` / `--exclude` routing) / PostToolUseFailure / PermissionRequest / Stop / StopFailure (authoritative list in [hooks-and-priority.md §1.1](./hooks-and-priority.md#11-subscribed-claude-code-hooks); Notification is no longer registered)
+- [x] Claude Code hooks (which ones: [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks))
 - [x] Built-in Hopi theme (8 state animations with 21 or 28 frames; sprite sheets sliced by `scripts/build-pet-animation.py`)
 - [x] Single global PetInstance + SwiftUI frame animation + aggregated state switching
 - [x] SessionBubble rendering: **vertical stack pinned above the pet's head + ScrollView**, cwd / title / state / stateDurationPhrase, leader highlight, automatic expansion for Permission / AskUser / ExitPlanMode
@@ -979,7 +876,7 @@ Both are left for evaluation in later versions. The v0.1 boundary is clear:
 - [x] **AskUserQuestion bubble answers**: option buttons + custom text + multiSelect set (hook reply carries `updatedInput.answers`)
 - [x] **ExitPlanMode bubble plan-approval**: plan markdown display + Approve / keep planning (custom feedback as the deny reason)
 - [x] Preferences panel with 6 tabs: Overview / Themes / Appearance / Hooks / Behavior / About
-- [x] HopetConfig persistence (version / appearance / activeThemeId / listeners)
+- [x] HopetConfig persistence (keys: [preferences.md §4.3](./preferences.md#43-preference-keys))
 - [x] User theme import (manifest.json + 8 GIFs; supports automatic scanning of folders / `.zip`)
 - [x] Pixel-art visual system (PixelChrome / PixelPalette / PixelTabBar / PixelToggle / PixelSegmentedControl / PixelDropSlot / PixelScrollThumb / PixelGridBackground)
 - [x] One-click hook install / uninstall + HookDoctor

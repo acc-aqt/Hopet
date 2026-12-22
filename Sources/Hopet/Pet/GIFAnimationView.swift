@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// User theme animation renderer: decodes the `.gif` file directly, keeping the GIF's embedded variable delays.
-/// See preferences.md §6.2.
+/// See preferences.md §6.3.
 struct GIFAnimationView: View {
     let url: URL
 
@@ -47,7 +47,7 @@ struct GIFFrames {
 }
 
 /// Global GIF frame cache. Keyed by url.path + mtime, so it invalidates automatically when the file is replaced (re-import).
-/// See preferences.md §6.2.
+/// See preferences.md §6.3.
 enum GIFFrameCache {
     private static var cache: [String: GIFFrames] = [:]
     private static let empty = GIFFrames(images: [], durations: [], totalDuration: 0)

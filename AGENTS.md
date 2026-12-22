@@ -8,7 +8,8 @@ A macOS desktop AI pet that maps the session lifecycle of Claude Code onto deskt
 
 ## 1. Documentation
 
-- The source of truth for architecture, the state machine, priorities and the hook protocol is `DevDocs/`. Comments reference it at section level, e.g. `See architecture.md §7.1`.
+- Each fact has one owner. Code owns hook registrations, state priority, state transitions, the payload allow-list and preference keys; `DevDocs/` explains why they are the way they are and links to the owning symbol instead of restating it. The owners are listed in `DevDocs/hooks-and-priority.md` §4.
+- Comments reference `DevDocs/` at section level, e.g. `See architecture.md §7.1`. When renumbering or renaming a section, update every reference to it.
 - Comments explain intent and constraints; they do not restate the code.
 - The README describes only implemented capabilities. Unimplemented items must be clearly marked.
 - The repository language is English: code comments, documentation, UI strings, CLI help and commit messages are all written in English.
@@ -179,7 +180,7 @@ WIP                                # WIP commits are not accepted
 
 ## 5. AI Agent Collaboration Rules
 
-- Read the relevant `DevDocs/` sections before changing code. The semantics of the state machine, aggregator and hook protocol live in the docs; changing them by intuition may break cross-session invariants.
+- Read the relevant `DevDocs/` sections before changing code. They hold the reasons behind the state machine, aggregator and hook protocol; changing these by intuition may break cross-session invariants.
 - Do not create new `*.md` files unless a human explicitly asks for it; new content is merged into existing `DevDocs/` documents. The exception is `DevDocs/GLOSSARY.md` and `DevDocs/adr/`, created lazily per `DevDocs/agents/domain.md`.
 - UI changes must be verified locally: start the process with `swift run Hopet` and trigger the corresponding hook path; confirm the behavior before marking the work complete. A passing `swift build` does not count as verification.
 - High-risk operations require explicit human confirmation: deleting files, renaming directories, changing the `Package.swift` topology, changing hook protocol fields.

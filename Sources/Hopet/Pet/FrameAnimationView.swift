@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Frame animation dispatcher: routes by `FrameAnimation` kind to the Bundle PNG, GIF or Codex atlas renderer.
 /// The API shape for callers (e.g. PetStageView) stays unchanged.
-/// See preferences.md §6.2.
+/// See preferences.md §6.3.
 struct FrameAnimationView: View {
     let animation: FrameAnimation
 

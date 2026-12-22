@@ -2,7 +2,7 @@ import Foundation
 import Combine
 
 /// Priority aggregation of many sessions → one pet (a single global pet across all AI tools).
-/// The authoritative algorithm is in hooks-and-priority.md §3.2.
+/// Rationale and edge cases are in hooks-and-priority.md §2 / §3.
 @MainActor
 public final class PetAggregator {
     private unowned let registry: SessionRegistry

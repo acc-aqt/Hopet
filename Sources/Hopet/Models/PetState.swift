@@ -67,7 +67,7 @@ public enum PetState: String, Codable, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// Notch bar text (feature.md §3.1).
+    /// Notch bar text. See features.md §3.1.
     public var notchCaption: String {
         switch self {
         case .idle:             return "Idle"
@@ -81,7 +81,7 @@ public enum PetState: String, Codable, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// State color (features.md §3.1 color mapping).
+    /// State color. See features.md §3.1.
     /// 8-bit pixel style: saturation pushed close to primary colors so the status square at the bubble's top left, the permission shield and button tints
     /// "pop" on the white pixel shell. idle / errorInterrupted stay neutral gray to avoid stealing attention.
     public var accentColor: Color {

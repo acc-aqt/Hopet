@@ -70,8 +70,7 @@ Aider, etc.).
   `ask-user`, `completed`, and `error-interrupted`
 - **Multi-session aggregation** — every active session feeds into a single
   pet, and the pet always reflects the highest-priority state across all
-  of them (AskUser > Permission > Error > Tool > Thinking > Responding >
-  Completed > Idle)
+  of them ([how states rank](./DevDocs/hooks-and-priority.md#2-petstate-priority))
 - **Leader highlight** — the session driving the current pet state is
   visually distinguished, so the answer to "which one is asking?" is
   always one glance away
@@ -158,7 +157,7 @@ non-notch displays** as well to show the fallback bar.
 ## Showcase
 
 The Hopi theme covers all eight `PetState` values. Each GIF below is the
-exact animation shipped with the app, in priority order.
+exact animation shipped with the app.
 
 <table width="100%">
   <tr>
@@ -249,15 +248,14 @@ right-click the app → **Open**, or run
 
 ## Architecture & protocol
 
-These documents date from the v0.1 design phase. Where they disagree
-with the code, the code is correct; aligning them is tracked in this
-fork's issues.
+These documents explain why Hopet works the way it does. The code owns
+the facts: where a document disagrees with the code, the code is
+correct.
 
-- [DevDocs/architecture.md](./DevDocs/architecture.md) — the original
-  v0.1 design: module layout, data model, session state machine, IPC
-  framing, and storage layout
-- [DevDocs/features.md](./DevDocs/features.md) — the v0.1 feature
-  specification, including features that were planned but not built
+- [DevDocs/architecture.md](./DevDocs/architecture.md) — module layout,
+  data model, session state machine, IPC framing, and storage layout
+- [DevDocs/features.md](./DevDocs/features.md) — the feature
+  specification, including features that are planned but not built
 - [DevDocs/hooks-and-priority.md](./DevDocs/hooks-and-priority.md) — the
   Claude Code hook events Hopet subscribes to, `PetState` priority, and
   the multi-session aggregation rules
