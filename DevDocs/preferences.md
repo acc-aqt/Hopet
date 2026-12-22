@@ -123,9 +123,11 @@ Persisted to `HopetPaths.configFile` = `~/.hopet/config.json`.
 }
 ```
 
+Decoding is tolerant per field: a missing or invalid value falls back to that field's own default with the other fields kept, and unknown keys are ignored. A file that is not a JSON object falls back to defaults entirely.
+
 Field constraints:
 
-- `version`: currently fixed at `1`, used for migration as the schema evolves. An unknown version falls back to defaults with `HopetLog.warn`.
+- `version`: currently fixed at `1`, used for migration as the schema evolves. An unknown version falls back entirely to defaults with `HopetLog.warn`.
 - `appearance`: only the three enum strings are accepted; unknown values fall back to `"system"`.
 - `activeThemeId`: if at launch it points to a nonexistent theme (after the user deleted the directory), fall back to `"hopi.default"`.
 - `listeners.claudeCode` defaults to `true`; written as `true` when the config is first created, matching §1.1 "Claude Code checked by default".
@@ -347,7 +349,7 @@ The table below reflects the implementation status of this spec in code. `§5.3.
 | `Sources/Hopet/Panel/AboutTab.swift` | New | ✅ |
 | `Sources/Hopet/App/SceneRouter.swift` | Modified | ✅ boot wires in ConfigStore, subscribes to appearance changes |
 | `Sources/Hopet/App/AppDelegate.swift` | Modified | ✅ |
-| `test/HopetConfigTests.swift` | Planned | ⛔ Not implemented |
+| `test/HopetTests/HopetConfigTests.swift` | New | ✅ |
 | `test/UserThemeImporterTests.swift` | Planned | ⛔ Not implemented |
 
 ---
@@ -377,6 +379,7 @@ Passing `swift build` is only the entry bar; UI changes must be verified locally
    - Fully modify all three settings → restart the App → all restored.
 9. **Fallback tolerance**:
    - Manually write invalid JSON to `~/.hopet/config.json` → the App launches without crashing, falls back to defaults and warns.
+   - Manually set `appearance` to an unknown value → only the appearance resets to `system`; the active theme and listeners are kept.
    - Manually delete `~/.hopet/themes/<active-id>/` → launch the App, active falls back to `hopi.default`, and the config is written back automatically.
 10. **Pixel style consistency** (§11 acceptance):
     - Compare screenshots of the pet bubble and each Preferences tab side by side: stepped corner granularity, stroke weight, top highlight band and block shadow offset look like the same source in both light and dark themes.

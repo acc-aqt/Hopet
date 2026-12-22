@@ -9,7 +9,7 @@ public struct HopetConfig: Codable, Equatable, Sendable {
     public var activeThemeId: String
     public var listeners: Listeners
     /// Bottom-left origin of the pet window where the user last dropped it, in global screen coordinates.
-    /// nil until the first drag; optional so configs written before it existed still decode. See features.md §3.3.2.
+    /// nil until the first drag. See features.md §3.3.2.
     public var petPosition: CGPoint?
 
     public init(
@@ -63,20 +63,34 @@ public struct HopetConfig: Codable, Equatable, Sendable {
 }
 
 extension HopetConfig {
-    /// Reads `~/.hopet/config.json`. Falls back to defaults with a warning if the file is missing or invalid; never throws.
-    /// On a schema upgrade, an unknown version falls back entirely to defaults (see preferences.md §4.3).
+    /// A missing or invalid field falls back to its own default, so one bad value never resets the others.
+    /// An unknown version falls back entirely to defaults. See preferences.md §4.3.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = HopetConfig.default
+        let version = container.decode(.version, or: defaults.version)
+        guard version == defaults.version else {
+            HopetLog.warn("HopetConfig: unknown version \(version), fallback to default.")
+            self = defaults
+            return
+        }
+        self.init(
+            version: version,
+            appearance: container.decode(.appearance, or: defaults.appearance),
+            activeThemeId: container.decode(.activeThemeId, or: defaults.activeThemeId),
+            listeners: container.decode(.listeners, or: defaults.listeners),
+            petPosition: container.decode(.petPosition, or: defaults.petPosition)
+        )
+    }
+
+    /// Reads `~/.hopet/config.json`. Falls back to defaults if the file is missing or not a JSON object; never throws.
     public static func load() -> HopetConfig {
         let url = HopetPaths.configFile
         guard let data = try? Data(contentsOf: url), !data.isEmpty else {
             return .default
         }
         do {
-            let decoded = try JSONDecoder().decode(HopetConfig.self, from: data)
-            guard decoded.version == 1 else {
-                HopetLog.warn("HopetConfig: unknown version \(decoded.version), fallback to default.")
-                return .default
-            }
-            return decoded
+            return try JSONDecoder().decode(HopetConfig.self, from: data)
         } catch {
             HopetLog.warn("HopetConfig: decode failed, fallback to default: \(error)")
             return .default
@@ -97,6 +111,17 @@ extension HopetConfig {
             try data.write(to: url, options: .atomic)
         } catch {
             HopetLog.warn("HopetConfig: save failed: \(error)")
+        }
+    }
+}
+
+private extension KeyedDecodingContainer {
+    func decode<T: Decodable>(_ key: Key, or fallback: T) -> T {
+        do {
+            return try decodeIfPresent(T.self, forKey: key) ?? fallback
+        } catch {
+            HopetLog.warn("HopetConfig: invalid \(key.stringValue), using its default: \(error)")
+            return fallback
         }
     }
 }
