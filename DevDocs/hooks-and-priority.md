@@ -32,7 +32,7 @@ The table below lists every hook Claude Code publishes, per the official docs, a
 | 13 | `SubagentStop` | Subagent finishes | `agent_type` | ✅ | ⛔ not subscribed in v0.1 |
 | 14 | `TaskCreated` | TaskCreate creates a task | (task metadata) | ✅ | ⛔ not subscribed in v0.1 |
 | 15 | `TaskCompleted` | Task marked complete | (task metadata) | ✅ | ⛔ not subscribed in v0.1 |
-| 16 | `Stop` | Claude finishes its reply | `transcript_path` (always present); some versions include an `assistant_message` field | ✅ | ✅ registered → `stop`. hopet-emit scans `transcript_path` backward and stops when it reaches this turn's user prompt (to avoid picking up a leftover end_turn from the previous turn), accepting only `stop_reason=="end_turn"` assistant text that comes after it; it also skips transitional text from intermediate `tool_use` turns. If the end_turn line has not been flushed yet, it uses `DispatchSource` to watch transcript write/extend and rereads on each event, with a 5s timeout fallback (the hook is fire-and-forget and does not block Claude). The text is truncated to 120 characters and sent upstream with the payload (field name `assistant_message`). EventRouter writes it to `Session.lastAssistantMessage` for display on the second line of the default bubble; it is cleared by the next `UserPromptSubmit` |
+| 16 | `Stop` | Claude finishes its reply | `transcript_path` (always present); some versions include an `assistant_message` field | ✅ | ✅ registered → `stop`. hopet-emit scans `transcript_path` backward and stops when it reaches this turn's user prompt (to avoid picking up a leftover end_turn from the previous turn), accepting only `stop_reason=="end_turn"` assistant text that comes after it; it also skips transitional text from intermediate `tool_use` turns. If the end_turn line has not been flushed yet, it uses `DispatchSource` to watch transcript write/extend and rereads on each event, and gives up after 5s, so a missing line delays the hook but cannot hang it. The text is truncated to 120 characters and sent upstream with the payload (field name `assistant_message`). EventRouter writes it to `Session.lastAssistantMessage` for display on the second line of the default bubble; it is cleared by the next `UserPromptSubmit` |
 | 17 | `StopFailure` | Turn terminated by an API error; fires instead of `Stop` | `error` (rate_limit/authentication_failed/billing_error/...), `error_details` | No | ✅ registered → `stop_failure` → `errorInterrupted` (the error type is not forwarded; see §1.1 note 2) |
 | 18 | `TeammateIdle` | Agent team teammate goes idle | (team metadata) | ✅ | ⛔ not subscribed in v0.1 |
 | 19 | `InstructionsLoaded` | CLAUDE.md / .claude/rules/*.md loaded | `file_path`, `load_reason`, `memory_type` | No | ⛔ not subscribed |
@@ -58,13 +58,13 @@ Rows marked ✅ in the §1 table are subscribed. The registrations, including th
 
 ### 1.2 Codex CLI (removed)
 
-Codex was removed as a session source: the Claude-only fork needs no `~/.codex` access, so the Codex CLI hooks, the `~/.codex/hooks.json` / `config.toml` installer and the Codex VSCode / Cursor rollout watcher are gone. Importing Codex pet packages as themes is unaffected (see features.md).
+Codex was removed as a session source, see [architecture.md §8.5](./architecture.md#85-codex-hooks-removed).
 
 ---
 
 ## 2. PetState Priority
 
-The pet is a **single global instance**: all active sessions of all AI tools share one pet, and the pet's displayed `aggregatedState` equals the state of the **highest-priority** session among all active sessions.
+The pet is a **single global instance**: all active sessions share one pet, and the pet's displayed `aggregatedState` equals the state of the **highest-priority** session among all active sessions.
 
 `PetState.priority` in `Sources/Hopet/Models/PetState.swift` owns the order. The table lists the states from highest to lowest and explains each rank.
 
@@ -88,12 +88,12 @@ The pet is a **single global instance**: all active sessions of all AI tools sha
 
 ### 2.2 Tie-Break at Equal Priority
 
-When multiple sessions (from any AI tool) are in states of the same priority:
+When multiple sessions are in states of the same priority:
 
 1. First by `stateSince` descending (most recently changed first)
 2. Then by `sessionId` alphabetically (deterministic)
 
-The pet animation always shows the state of the first session after the tie-break. **That session's bubble**, however, is marked with a "highlighted border" to indicate that it is currently driving the pet animation.
+The pet animation always shows the state of the first session after the tie-break. **That session's bubble**, however, gets a thicker border to indicate that it is currently driving the pet animation.
 
 ---
 
@@ -114,11 +114,11 @@ The leader is recomputed from all sessions on every trigger rather than updated 
 | Scenario | Behavior |
 | --- | --- |
 | All sessions evicted | Pet → `idle` (keeps its position, does not disappear), but all bubbles are removed along with their sessions |
-| A single session briefly flashes `completed` (2s timer) | The pet shows the completed celebration only if that session is the leader; otherwise the pet keeps the leader's state and that session's bubble plays its own completion animation |
+| A single session briefly flashes `completed` (2s timer) | The pet shows the completed celebration only if that session is the leader; otherwise the pet keeps the leader's state and only that session's bubble turns green |
 | A new session is `idle` at the moment it connects (session_start) | Does not affect pet aggregation (idle has the lowest priority) |
-| Another session completes (completed) while the pet is in askUser | The pet stays in askUser; the completed session's bubble plays its own small celebration and returns to idle after 2s |
-| When AskUserQuestion fires | That session's bubble auto-expands into an answer card; after the user answers, `updatedInput.answers` is returned synchronously through the suspended PermissionRequest hook, working across all terminal hosts (see [features.md §3.4.2](./features.md)) |
-| A subagent triggers a synchronous hook (permission_ask / ask_user) | `hopet-emit` recognizes subagent markers such as `parent_session_id` / `agent_id` and tags the event with `isSubagent=true`; `EventRouter` finds the main session with the same `transcript_path` and reroutes the event to it — the bubble always stays on the main session the user can see, and the subagent never creates its own bubble |
+| Another session completes (completed) while the pet is in askUser | The pet stays in askUser; the completed session's bubble turns green and returns to idle after 2s |
+| When AskUserQuestion fires | That session's bubble auto-expands into an answer card; after the user answers, `updatedInput.answers` is returned synchronously through the suspended PermissionRequest hook, working across all terminal hosts (see [architecture.md §8.4.2](./architecture.md#842-hook-registration-and-routing)) |
+| A subagent triggers a synchronous hook (permission_ask / ask_user) | The request is rerouted to its main session, so the card appears on the bubble the user knows; see [architecture.md §7.4](./architecture.md#74-subagent-rerouting) for the detection and its known gaps |
 
 ### 3.4 Anti-Patterns (Explicitly Not Done)
 

@@ -8,8 +8,8 @@ import Foundation
 ///
 /// Both paths share one `pending: requestId -> reply` table, distinguished by separate enqueue/resolve entry points.
 ///
-/// No active timeout: if the user doesn't click, the bubble stays. hopet-emit falls back to the terminal UI on its own after 30s (outputs `{}`);
-/// after the user allows/denies in the terminal, Claude fires PostToolUse / PostToolUseFailure,
+/// No timeout on either side: if the user doesn't click, the bubble stays and hopet-emit keeps waiting (architecture.md §8.2).
+/// After the user allows/denies in the terminal, Claude fires PostToolUse / PostToolUseFailure,
 /// and EventRouter calls `cancelPending(sessionId:)` on those events to clear the corresponding bubble.
 @MainActor
 public final class PermissionPrompter {
@@ -107,7 +107,7 @@ public final class PermissionPrompter {
         let sid = sessionId.hopetShortId
         let rid = requestId.hopetShortId
         guard let reply = pending.removeValue(forKey: requestId) else {
-            // Already closed by the socket timeout fallback; only the UI needs clearing.
+            // Already cancelled or disconnected; only the UI needs clearing.
             HopetLog.trace("resolve", "STALE sid=\(sid) reqId=\(rid) decision=\(decision)")
             registry.patch(sessionId) { s in
                 if s.pendingPermission?.requestId == requestId {
@@ -221,7 +221,7 @@ public final class PermissionPrompter {
 
     // MARK: - External resolution
 
-    /// Called by EventRouter on postToolUse / error / askUserResolved:
+    /// Called by EventRouter on postToolUse / error / stopFailure / askUserResolved and before a session is removed:
     /// it means the pending decision on that session was already handled externally (terminal UI / Claude itself),
     /// so Hopet only needs to clear the pending table entry + the pending-decision markers on the bubble.
     /// Calling reply(nil) makes SocketServer close the fd, which both frees resources and lets hopet-emit's

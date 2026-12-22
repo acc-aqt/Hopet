@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// Pet state for a single session or after aggregation. rawValue maps 1:1 to animation keys in manifest.json.
+/// Pet state for a single session or after aggregation. rawValue is also the GIF file name in user themes.
 public enum PetState: String, Codable, CaseIterable, Hashable, Sendable {
     case idle
     case thinking
@@ -58,8 +58,7 @@ public enum PetState: String, Codable, CaseIterable, Hashable, Sendable {
     public var badgeText: String { "\(glyph) \(badgeLabel)" }
 
     /// Whether this is an in-progress state "driven by the user/tool". idle / completed / errorInterrupted are terminal/static.
-    /// Single source of truth for three uses: EventRouter's auto-sweep of dead sessions, the wording branch of Session.stateDurationPhrase,
-    /// and toggling the time-prefix icon in collapsed bubbles.
+    /// Decides the wording of Session.stateDurationPhrase.
     public var isRunning: Bool {
         switch self {
         case .thinking, .responding, .toolUse, .askUser, .permissionPrompt: return true
