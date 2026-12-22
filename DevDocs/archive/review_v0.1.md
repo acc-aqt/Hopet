@@ -1,8 +1,10 @@
 # Hopet v0.1 Documentation Review Notes
 
-> Review scope: [architecture.md](./architecture.md), [features.md](./features.md)  
+> **Historical document.** This is a review of the April 2026 draft, kept for reference only. Its findings, section numbers and Codex plans do not describe the current app; do not use it as a source for how Hopet works.
+
+> Review scope: [architecture.md](../architecture.md), [features.md](../features.md)  
 > Review date: 2026-04-26  
-> Status: Draft review notes
+> Status: Archived
 
 ---
 
