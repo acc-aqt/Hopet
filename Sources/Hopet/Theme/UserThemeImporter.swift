@@ -157,7 +157,7 @@ public enum UserThemeImporter {
                 gifs: [:],
                 missing: [],
                 codexPet: codexPet,
-                issues: ["Recognized Codex pet: \(codexPet.manifest.displayName). Its 9 animation rows will be mapped to Hopet states."],
+                issues: ["Recognized Codex pet: \(codexPet.manifest.displayName). 8 of its 9 standard animation rows are mapped to Hopet states; run-left is not used."],
                 temporaryRoot: tempRoot
             )
             scanSucceeded = true
