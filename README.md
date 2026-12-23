@@ -212,8 +212,9 @@ the original app: both use `~/.hopet/`, so do not run them side by side.
    Intel build is untested.
 2. Open the DMG and drag **Hopet** to **Applications**.
 3. Open Hopet. macOS blocks it, because the app is not notarized by Apple.
-   Close the message, go to **System Settings → Privacy & Security**,
-   scroll down, and click **Open Anyway** next to the note about Hopet.
+   Click **Done**, not **Move to Trash**. Then go to **System Settings →
+   Privacy & Security**, scroll down, and click **Open Anyway** next to
+   the note about Hopet.
    You only need to do this once per downloaded version.
 
 Each release lists the SHA-256 checksum of its DMG; compare it with
