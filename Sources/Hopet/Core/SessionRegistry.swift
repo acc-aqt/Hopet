@@ -7,6 +7,9 @@ public final class SessionRegistry: ObservableObject {
     @Published public private(set) var sessions: [String: Session] = [:]
     /// The single global pet (since v0.x, all AI tools share one).
     @Published public private(set) var pet: PetInstance
+    /// Ids of the sessions whose subagent list the user expanded. Kept apart from `Session`, because the choice
+    /// outlives a dismissed bubble and lasts until the session ends or Hopet quits.
+    @Published public private(set) var expandedSubagentLists: Set<String> = []
 
     /// Fine-grained change broadcast for "single session state changed / added / removed".
     public let mutations = PassthroughSubject<Mutation, Never>()
@@ -62,6 +65,15 @@ public final class SessionRegistry: ObservableObject {
         guard s != original else { return }
         sessions[sessionId] = s
         mutations.send(.fieldsUpdated(sessionId: sessionId))
+    }
+
+    public func toggleSubagentList(of sessionId: String) {
+        expandedSubagentLists.formSymmetricDifference([sessionId])
+    }
+
+    public func forgetSubagentListChoice(of sessionId: String) {
+        guard expandedSubagentLists.contains(sessionId) else { return }
+        expandedSubagentLists.remove(sessionId)
     }
 
     /// Active sessions of the same tool. `EventRouter.pruneStaleSiblings` etc. judge "dead sessions in the same directory" per tool.

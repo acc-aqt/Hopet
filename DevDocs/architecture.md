@@ -196,7 +196,7 @@ flowchart LR
 - `FrameCodec` — length-prefixed JSON frame encoding/decoding
 - `EventRouter` (@MainActor) — applies `StateEvent`s to `SessionRegistry`; additionally:
   - Drops events while the listener toggle is off
-  - Drops subagent state events and processes subagent requests on the parent session (§7.4)
+  - Tracks the subagents of each session and processes subagent requests on the parent session (§7.4)
   - Removes dead sessions of the same directory when a session starts (`pruneStaleSiblings`, §7.3)
   - Clears pending cards that were resolved elsewhere (`PermissionPrompter.cancelPending`, §7.2)
 
@@ -276,6 +276,7 @@ The declarations live in `Sources/Hopet/Models/`; this section explains only wha
 - **`terminalApp` / `terminalTty` / `terminalSessionId`**: the `TERM_PROGRAM` value (for example `iTerm.app`, not a bundle id), the tty, and `ITERM_SESSION_ID` or `TERM_SESSION_ID` of the hook process. They are informational: only the tty is used, in one trace line.
 - **`lastActivityAt`**: time of the last event of any kind; drives the cleanup rules in §7.3. `stateSince` only changes with the state.
 - **`lastAssistantMessage`**: start of the last reply, sent with the `Stop` hook; cleared by the next prompt.
+- **`subagents`**: the subagents of the session in start order, including finished ones until the next user prompt (§7.4). `listedSubagents` is the display order and `runningSubagentCount` the number of running ones.
 
 Three fields hold a card that waits for the user. `pendingKind` picks the one to show:
 
@@ -303,7 +304,7 @@ The pet is **globally unique**: all active sessions share one `PetInstance`. Its
 `SessionBubble` is the view model of one bubble, derived from its `Session` on every render. It has no "expanded" flag: a bubble is expanded exactly while its session has a pending card. The elapsed time is not part of it either; the view computes it from `Session.stateSince`.
 
 **Bubble lifecycle**:
-- **Creation**: `session_start`, or for an unknown session any event that starts a flow: `user_prompt`, `pre_tool_use`, `permission_ask`, `ask_user`. Other events of an unknown session are dropped, because a late frame would otherwise create a zombie bubble
+- **Creation**: `session_start`, or for an unknown session any event that starts a flow: `user_prompt`, `pre_tool_use`, `permission_ask`, `ask_user`. Other events of an unknown session are dropped, because a late frame would otherwise create a zombie bubble. Of a subagent's events, only a request creates one (§7.4)
 - **Update**: `SessionRegistry` publishes every Session change → `PetStageView` re-renders the list
 - **Retirement**: the `SessionEnd` hook, the ✕ on the bubble or in the Overview tab, the cleanup rules in §7.3, or turning the listener off (a bubble with a pending card stays until it is resolved)
 
@@ -373,8 +374,8 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 | **Automatic thinking upgrade** | `ThinkingTimer` scans every 500 ms and switches sessions that have stayed in `responding` for ≥ 8 s to `thinking`. The `thinking` state itself is not degraded further |
 | **Completed naturally returns to idle** | `CompletedDecayTimer` scans every second and switches `completed` back to `idle` after ≥ 2 s |
 | **Long-running toolUse** | `toolUse` **is never degraded to idle**, so long tasks such as `npm install` / `pytest` are not mistaken for idle halfway through. It ends with the next event, or with the stale session cleanup below |
-| **Stale session cleanup (10 min)** | `CompletedDecayTimer` also removes a session in any state after ≥ 10 min without an event (`Session.lastActivityAt`). A fallback for hosts such as the VS Code Claude extension that do not send the `SessionEnd` hook. A session that is still alive returns with its next prompt or tool call |
-| **Same-directory dead session cleanup (90 s)** | `EventRouter.pruneStaleSiblings`: when a `session_start` arrives, other sessions of the same tool with the same `cwd` and no event for > 90 s are removed. Handles repeatedly launching `claude` in one directory without a `SessionEnd`. The terminal is not compared, and the state is no criterion: parallel sessions in one directory are legitimate, and a live one is often `idle` between turns |
+| **Stale session cleanup (10 min)** | `CompletedDecayTimer` also removes a session in any state after ≥ 10 min without an event (`Session.lastActivityAt`). A fallback for hosts such as the VS Code Claude extension that do not send the `SessionEnd` hook. Subagent events count as events of their session. A session that is still alive returns with its next prompt or tool call |
+| **Same-directory dead session cleanup (90 s)** | `EventRouter.pruneStaleSiblings`: when a `session_start` arrives, other sessions of the same tool with the same `cwd` and no event for > 90 s are removed. Handles repeatedly launching `claude` in one directory without a `SessionEnd`. The terminal is not compared, and the state is no criterion: parallel sessions in one directory are legitimate, and a live one is often `idle` between turns. A session with running subagents is kept: an agent inside one long command sends no events, and its later events would not bring the bubble back |
 | **Recovery after app restart** | Not done. Session state is not persisted; restarting the app loses all Sessions, and each one is rebuilt by its next event that starts a flow (§6.5) |
 
 > Hopet **does not assume** hook scripts send heartbeats. "No events for x seconds" never changes what state a session shows, except for the thinking upgrade; it only decides when a session is considered dead.
@@ -383,13 +384,22 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 
 A subagent does not get its own bubble — from the user's point of view, it is part of its session. Claude Code sends subagent events with the parent's session id and adds an `agent_id` and `agent_type`. Only the `agent_id` marks a subagent: `hopet-emit` turns it into `isSubagent`, and `EventRouter` looks at nothing else. The `agent_type` alone is no marker, because main sessions started with `claude --agent` send it too.
 
-- **State events** from a subagent are dropped, so the main bubble does not flicker with the subagent's tool calls. They create no session.
+- **State events** from a subagent never change the state of the session, so the main bubble does not flicker with the subagent's tool calls. They count as activity of the session (§7.3) and update its subagent list, see below. They create no session, so a bubble the user dismissed stays closed until the main agent does something or a request arrives.
 - **Requests** (permission, AskUserQuestion) must reach the user, so they are processed on the parent session like its own: the session enters `permissionPrompt` / `askUser` and the card attaches to its bubble. The one difference is that the session keeps its directory, because a subagent can run in its own worktree.
 
 A request never waits unseen:
 
 - If the session is unknown, for example after an app restart, the request creates it (§6.5), so the card has a bubble.
 - If the hook input had no session id (`anon-`, §6.2), nothing later could be matched to the request. `EventRouter` closes the connection at once and Claude shows its own prompt.
+
+**The subagent list.** `EventRouter.trackSubagent` keeps `Session.subagents` up to date. The list is flat: nested subagents and in-process teammates send the same events, and the hooks do not say who launched an agent.
+
+- `subagent_start` adds the agent or marks it as running again. A resumed agent gets a new start time, because the time it was finished is not work.
+- `subagent_stop` marks it finished. A stop for an unknown id is ignored: Claude Code also sends it for internal agents such as prompt suggestions.
+- A tool event or request of an agent without a row adds the row, because the start was missed, for example while the bubble was dismissed. Its elapsed time then counts from that event.
+- After a stop, only a new tool call or request with a later timestamp marks the agent as running again. Hook processes overlap, so the last events from before the stop can arrive after it. Timestamps have a resolution of one second, so a new call within the second of the stop is not recognized; the next one is.
+- `user_prompt` removes finished agents. Claude Code runs `UserPromptSubmit` also when a background agent reports back to its session; such a prompt starts with `<task-notification>` and removes nothing, or finished agents would vanish as soon as they report.
+- `session_start` empties the list, except after a compaction (`source` is `compact`), which continues the same session while background agents keep working.
 
 ### 7.5 Aggregated Pet State (multiple sessions → single pet)
 
@@ -482,7 +492,7 @@ The decision of "which hook maps to which event" lives in these flags inside set
 `hopet-emit` copies only allow-listed fields of the Claude hook stdin into `StateEvent.payload` and drops everything else, to reduce exposure of sensitive data (§10.3). The list is owned by `allowedKeys` in `Sources/hopet-emit/main.swift`.
 
 - String values are cut to 256 characters. Dotted entries such as `tool_input.command` are copied as separate, equally cut fields. The nested `tool_input` object is passed whole, because the permission card must not be limited to 256 characters (its own limits are in [features.md §3.4.1](./features.md#341-permissionrequest-auto-expand)) and the AskUserQuestion card needs the full question list.
-- `agent_id` and `agent_type` are included so Hopet can tell which agent sent an event (§7.4).
+- `agent_id` and `agent_type` are included so Hopet can tell which agent sent an event (§7.4). An agent's report (`last_assistant_message`) and the `background_tasks` of `SubagentStop` are not.
 - `assistant_message` is not in the list: `hopet-emit` adds it itself for the `Stop` hook, from stdin or from the transcript.
 
 ### 8.5 Codex Hooks (removed)
@@ -554,6 +564,7 @@ No data leaves the machine. What Hopet handles, and where it stays:
 | User prompt | In memory: the first 256 characters of the latest prompt, shown in the notch details, and the title derived from it |
 | Claude's reply | In memory: the first 120 characters. `hopet-emit` reads the end of the transcript file to find it |
 | Tool input | In memory, complete, while its permission or question card is pending |
+| Subagents (id, type, start and end time) | In memory, until the next prompt after they finished or until the session is removed |
 | Theme resources | `~/.hopet/themes/` |
 | Crash logs | Hopet collects none |
 

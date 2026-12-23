@@ -36,6 +36,23 @@ final class HookSetupTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: settings), afterUninstall)
     }
 
+    func testLaunchAddsSubagentHooksToAnOlderInstallationUnlessUninstalled() throws {
+        let older = Data("""
+        {"hooks": {"Stop": [{"hooks": [
+            {"type": "command", "command": "/tmp/.hopet/bin/hopet-emit --tool claude-code --event stop"}
+        ]}]}}
+        """.utf8)
+
+        try older.write(to: settings)
+        makeSetup(config: HopetConfig(hooksEnabled: false)).refreshAtLaunch()
+        XCTAssertEqual(try Data(contentsOf: settings), older)
+
+        makeSetup().refreshAtLaunch()
+        let text = try String(contentsOf: settings, encoding: .utf8)
+        XCTAssertTrue(text.contains("--event subagent_start"))
+        XCTAssertTrue(text.contains("--event subagent_stop"))
+    }
+
     func testInstallAfterUninstallRestoresHooksAndLaterRefreshes() throws {
         let setup = makeSetup(config: HopetConfig(hooksEnabled: false))
 

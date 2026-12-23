@@ -115,6 +115,8 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
     public var pendingAskUser: PendingAskUser?
     /// Current pending PermissionRequest decision; cleared after the user clicks Allow/Deny in the bubble.
     public var pendingPermission: PendingPermission?
+    /// Subagents in start order, finished ones included until the next user prompt.
+    public var subagents: [Subagent] = []
 
     public init(
         id: String,
@@ -187,7 +189,7 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
         return currentState.isRunning ? "running \(unit)" : "\(unit) ago"
     }
 
-    private static func humanDuration(_ seconds: Int) -> String {
+    static func humanDuration(_ seconds: Int) -> String {
         if seconds < 60 { return "\(seconds)s" }
         if seconds < 3600 { return "\(seconds / 60)m" }
         return "\(seconds / 3600)h"

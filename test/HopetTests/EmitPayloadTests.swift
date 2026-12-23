@@ -46,6 +46,25 @@ final class EmitPayloadTests: XCTestCase {
         XCTAssertEqual(payload["agent_type"] as? String, "Explore")
     }
 
+    /// An agent's report and the background task list stay out of the app, and Claude gets no output it could act on.
+    func testSubagentStopForwardsNoReportAndPrintsNothing() throws {
+        let hook: [String: Any] = [
+            "session_id": "parent", "agent_id": "agent-abc123", "agent_type": "Explore",
+            "last_assistant_message": "the report", "agent_transcript_path": "/tmp/agent.jsonl",
+            "background_tasks": [["id": "agent-abc123", "type": "subagent", "description": "secret task"]],
+        ]
+        let output = try EmitProcess.run(home: home, event: "subagent_stop",
+                                         payload: JSONSerialization.data(withJSONObject: hook),
+                                         environment: ["HOPET_EMIT_DEBUG": "1"])
+        XCTAssertEqual(output, Data())
+
+        let envelope = try loggedEnvelope()
+        XCTAssertEqual(envelope["event"] as? String, "subagent_stop")
+        XCTAssertNil(envelope["requestId"])
+        let payload = try XCTUnwrap(envelope["payload"] as? [String: Any])
+        XCTAssertEqual(payload.keys.sorted(), ["agent_id", "agent_type", "session_id"])
+    }
+
     /// `claude --agent <name>` sends the agent type for the main session too.
     func testAgentTypeWithoutAgentIdIsNotMarked() throws {
         let envelope = try emittedEnvelope(for: ["session_id": "main", "agent_type": "security-reviewer"])
@@ -59,10 +78,14 @@ final class EmitPayloadTests: XCTestCase {
         try XCTUnwrap(emittedEnvelope(for: hook)["payload"] as? [String: Any])
     }
 
-    /// The debug log holds the same envelope that goes to the socket.
     private func emittedEnvelope(for hook: [String: Any]) throws -> [String: Any] {
         try EmitProcess.run(home: home, payload: JSONSerialization.data(withJSONObject: hook),
                             environment: ["HOPET_EMIT_DEBUG": "1"])
+        return try loggedEnvelope()
+    }
+
+    /// The debug log holds the same envelope that goes to the socket.
+    private func loggedEnvelope() throws -> [String: Any] {
         let log = try String(contentsOf: home.appendingPathComponent(".hopet/logs/emit-debug.log"), encoding: .utf8)
         let marker = "  envelope: "
         let line = try XCTUnwrap(log.split(separator: "\n").first { $0.hasPrefix(marker) })

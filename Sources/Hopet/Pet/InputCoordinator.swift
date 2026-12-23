@@ -40,7 +40,7 @@ public final class InputCoordinator {
     /// The user manually closes a bubble: removes that session from the registry.
     /// This is a "soft" dismissal: if the session is still alive, the next
     /// userPrompt / preToolUse / permission_ask goes through EventRouter's cold-start path
-    /// to rebuild the session and the bubble comes back; a truly dead session never gets events again, so the bubble stays cleared.
+    /// to rebuild the session and the bubble comes back (of a subagent's events, only a request does that); a truly dead session never gets events again, so the bubble stays cleared.
     /// cancelPending covers the rare case where "defaultCard still holds a pendingQuestion".
     public func dismissSession(_ sessionId: String) {
         permissionPrompter.cancelPending(sessionId: sessionId)
