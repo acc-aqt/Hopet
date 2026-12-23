@@ -7,7 +7,7 @@ public final class EventRouter {
     private unowned let registry: SessionRegistry
     private let permissionPrompter: PermissionPrompter
     /// Listener soft-switch closure. When it returns false, EventRouter silently drops events from that tool;
-    /// hook files stay installed - turning the toggle off in the Hooks tab mutes, turning it on restores.
+    /// hook files are not touched - turning the toggle off in the Hooks tab mutes, turning it on restores.
     /// Injected by SceneRouter; reads ConfigStore.current.listeners.
     private let isToolListening: (AITool) -> Bool
 

@@ -7,8 +7,11 @@ import Foundation
 public final class ConfigStore: ObservableObject {
     @Published public private(set) var current: HopetConfig
 
-    public init(initial: HopetConfig = .load()) {
+    private let save: (HopetConfig) -> Void
+
+    public init(initial: HopetConfig = .load(), save: @escaping (HopetConfig) -> Void = { $0.save() }) {
         self.current = initial
+        self.save = save
     }
 
     /// Mutates the config via a closure and persists it; skipped when the value is unchanged. A failed write
@@ -18,6 +21,6 @@ public final class ConfigStore: ObservableObject {
         mutate(&next)
         guard next != current else { return }
         current = next
-        next.save()
+        save(next)
     }
 }

@@ -9,20 +9,20 @@ public struct PreferencesView: View {
     @ObservedObject var themes: ThemeStore
     @ObservedObject var configStore: ConfigStore
     @State private var activeTab: PreferencesTab = .overview
-    let hookInstaller: HookInstaller
+    let hookSetup: HookSetup
     let petWindowController: PetWindowController
 
     public init(
         registry: SessionRegistry,
         themes: ThemeStore,
-        hookInstaller: HookInstaller,
+        hookSetup: HookSetup,
         configStore: ConfigStore,
         petWindowController: PetWindowController
     ) {
         self.registry = registry
         self.themes = themes
         self.configStore = configStore
-        self.hookInstaller = hookInstaller
+        self.hookSetup = hookSetup
         self.petWindowController = petWindowController
     }
 
@@ -52,7 +52,7 @@ public struct PreferencesView: View {
         case .appearance:
             AppearanceTab(configStore: configStore)
         case .hooks:
-            HooksTab(installer: hookInstaller, configStore: configStore)
+            HooksTab(setup: hookSetup, configStore: configStore)
         case .behavior:
             BehaviorTab()
         case .about:

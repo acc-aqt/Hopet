@@ -7,7 +7,7 @@ public final class SceneRouter {
     public let registry: SessionRegistry
     public let themes: ThemeStore
     public let inputCoordinator: InputCoordinator
-    public let hookInstaller: HookInstaller
+    public let hookSetup: HookSetup
     public let configStore: ConfigStore
 
     private let aggregator: PetAggregator
@@ -28,12 +28,12 @@ public final class SceneRouter {
         let themes = ThemeStore(configStore: configStore)
         let prompter = PermissionPrompter(registry: registry)
         let coordinator = InputCoordinator(registry: registry, permissionPrompter: prompter)
-        let installer = HookInstaller()
+        let hookSetup = HookSetup(installer: HookInstaller(), configStore: configStore)
         self.registry = registry
         self.configStore = configStore
         self.themes = themes
         self.inputCoordinator = coordinator
-        self.hookInstaller = installer
+        self.hookSetup = hookSetup
 
         self.aggregator = PetAggregator(registry: registry)
         self.thinkingTimer = ThinkingTimer(registry: registry)
@@ -61,7 +61,7 @@ public final class SceneRouter {
         self.preferencesController = PreferencesWindowController(
             registry: registry,
             themes: themes,
-            hookInstaller: installer,
+            hookSetup: hookSetup,
             configStore: configStore,
             petWindowController: petWindowController
         )
@@ -70,7 +70,7 @@ public final class SceneRouter {
     public func boot() {
         do {
             try HopetPaths.ensureDirectories()
-            try? hookInstaller.ensureEmitBinary()
+            try? hookSetup.installer.ensureEmitBinary()
 
             // First install: write the default config to establish a baseline (see preferences.md §6.1).
             if !FileManager.default.fileExists(atPath: HopetPaths.configFile.path) {
@@ -78,7 +78,7 @@ public final class SceneRouter {
             }
 
             applyAppearance(configStore.current.appearance)
-            ensureHooksInstalled()
+            hookSetup.refreshAtLaunch()
             themes.reload()
 
             configStore.$current
@@ -151,26 +151,6 @@ public final class SceneRouter {
         case .light:  NSApp.appearance = NSAppearance(named: .aqua)
         case .dark:   NSApp.appearance = NSAppearance(named: .darkAqua)
         case .system: NSApp.appearance = nil
-        }
-    }
-
-    /// Ensures this version's hooks for all recognized AI tools are installed at launch. Skips if already up to date (avoids
-    /// rewriting files and piling up backups on every launch); hooks from an older version are replaced. The listener toggle no longer affects this - it only mutes at the EventRouter entry.
-    /// Actually uninstalling Hopet hooks goes through an explicit entry in the Hooks tab (planned, architecture.md §13).
-    private func ensureHooksInstalled() {
-        for tool in AITool.recognized {
-            installIfNeeded(tool)
-        }
-    }
-
-    private func installIfNeeded(_ tool: AITool) {
-        guard !hookInstaller.isUpToDate(tool) else { return }
-        do {
-            try hookInstaller.ensureEmitBinary()
-            try hookInstaller.install(tool)
-            HopetLog.trace("\(tool.displayName) hooks installed at boot.")
-        } catch {
-            HopetLog.warn("\(tool.displayName) hook install failed: \(error)")
         }
     }
 

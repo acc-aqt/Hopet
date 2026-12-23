@@ -8,6 +8,9 @@ public struct HopetConfig: Codable, Equatable, Sendable {
     public var appearance: Appearance
     public var activeThemeId: String
     public var listeners: Listeners
+    /// Whether launch keeps Hopet's hooks installed; false once the user uninstalled them in the Hooks tab.
+    /// Independent of `listeners`. See features.md §5.2.
+    public var hooksEnabled: Bool
     /// Bottom-left origin of the pet window where the user last dropped it, in global screen coordinates.
     /// nil until the first drag. See features.md §3.3.2.
     public var petPosition: CGPoint?
@@ -17,12 +20,14 @@ public struct HopetConfig: Codable, Equatable, Sendable {
         appearance: Appearance = .system,
         activeThemeId: String = "hopi.default",
         listeners: Listeners = .init(),
+        hooksEnabled: Bool = true,
         petPosition: CGPoint? = nil
     ) {
         self.version = version
         self.appearance = appearance
         self.activeThemeId = activeThemeId
         self.listeners = listeners
+        self.hooksEnabled = hooksEnabled
         self.petPosition = petPosition
     }
 
@@ -32,9 +37,9 @@ public struct HopetConfig: Codable, Equatable, Sendable {
         case light, dark, system
     }
 
-    /// Listener soft switch (compromise mute). Toggling does not touch hook files - hooks are installed at launch;
+    /// Listener soft switch (compromise mute). Toggling does not touch hook files;
     /// off only makes EventRouter silently drop events and SceneRouter clear bubbles with no pending decision.
-    /// Bubbles with a pending decision stay until the user resolves them. Full uninstall goes through the Hooks tab (planned, architecture.md §13).
+    /// Bubbles with a pending decision stay until the user resolves them. Uninstalling the hooks is a separate choice, see `hooksEnabled`.
     /// See preferences.md §11.6.
     public struct Listeners: Codable, Equatable, Sendable {
         public var claudeCode: Bool
@@ -79,6 +84,7 @@ extension HopetConfig {
             appearance: container.decode(.appearance, or: defaults.appearance),
             activeThemeId: container.decode(.activeThemeId, or: defaults.activeThemeId),
             listeners: container.decode(.listeners, or: defaults.listeners),
+            hooksEnabled: container.decode(.hooksEnabled, or: defaults.hooksEnabled),
             petPosition: container.decode(.petPosition, or: defaults.petPosition)
         )
     }

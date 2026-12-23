@@ -83,7 +83,7 @@ Aider, etc.).
 
 - **Automatic hook install** on first launch, performed via safe JSON
   merge so your existing hooks in `~/.claude/settings.json` are kept
-  intact
+  intact; uninstall them again from the **Hooks** tab
 - **Unix Domain Socket IPC** with length-prefixed JSON framing for every
   event delivered from the CLI helper into the app
 - **`hopet-emit` CLI helper** with full flag support (`--require`,
@@ -155,7 +155,7 @@ A standard macOS preferences window with six tabs:
 | Overview | Pet status, active sessions, and pet / notch visibility |
 | Themes | Built-in + user themes, import / apply / delete |
 | Appearance | Light, dark, or follow-system display mode |
-| Hooks | Claude Code listener toggle and hook Doctor |
+| Hooks | Claude Code listener toggle, hook uninstall / install, and hook Doctor |
 | Behavior | Notch bar and fallback top-bar toggles |
 | About | Version and feedback link |
 
@@ -209,13 +209,15 @@ On first launch the app installs its Claude Code hooks and copies the
 `hopet-emit` helper to `~/.hopet/bin/`. The merge is non-destructive
 — existing hooks in `~/.claude/settings.json` are preserved. Every
 later launch copies the current `hopet-emit` again and replaces Hopet
-hooks from an older version; if the hooks are up to date,
-`settings.json` is not touched.
+hooks from an older version; if the hooks are up to date or you
+uninstalled them, `settings.json` is not touched.
 
-The **Hooks** tab in Preferences has a single listener toggle that
-soft-mutes Claude Code events without touching the hook files (events
-are dropped when they reach the app), and a **Doctor** that checks the
-socket, the hook settings, and the `hopet-emit` binary.
+The **Hooks** tab in Preferences has an **Uninstall…** button that removes
+only Hopet's hooks, after a backup; they stay removed until you click
+**Install** there. The tab also has a listener toggle that soft-mutes
+Claude Code events without touching the hook files (events are dropped
+when they reach the app), and a **Doctor** that checks the socket, the
+hook settings, and the `hopet-emit` binary.
 
 Want a custom pet? Open the **Themes** tab and click _Import Theme…_. Give
 it a name and supply eight matching animation GIFs, or select a Codex pet

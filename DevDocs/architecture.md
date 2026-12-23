@@ -243,6 +243,7 @@ The design is described in [preferences.md](./preferences.md).
 
 - `HookScriptTemplates` (caseless enum) — generates the hook entries for Claude Code (§8.4.2)
 - `HookInstaller` — merges those entries into `~/.claude/settings.json` and can remove them again. It backs the file up before each rewrite, refuses to touch a file it cannot parse, and copies `hopet-emit` to `~/.hopet/bin/`
+- `HookSetup` (@MainActor `ObservableObject`) — installs or refreshes the hooks at launch and on request, uninstalls them, and remembers the user's choice
 - `HookDoctor` — reports whether the directories, socket, `hopet-emit` and hooks are in place
 
 ### 5.8 Models/ (shared value types)
@@ -467,7 +468,7 @@ To avoid quote/newline/backslash injection risks when building JSON through shel
 - If **any** `--exclude` condition is satisfied, the event is **not** sent
 - When conditions are not met, the helper exits 0 silently and **sends no event**
 
-The decision of "which hook maps to which event" lives in these flags inside settings.json, so there are no shell scripts. The rules can change with an app upgrade: outdated hook commands are replaced at launch.
+The decision of "which hook maps to which event" lives in these flags inside settings.json, so there are no shell scripts. The rules can change with an app upgrade: outdated hook commands are replaced at launch, unless the user uninstalled the hooks.
 
 #### 8.4.2 Hook Registration and Routing
 
@@ -710,7 +711,6 @@ Both are left for evaluation in later versions. The v0.1 boundary is clear:
 
 - ⛔ Onboarding wizard (planned in features.md §8.1, not implemented)
 - ⛔ Notification Center banners (no UserNotifications code exists)
-- ⛔ Hook uninstall in the UI (`HookInstaller.uninstall` exists, but nothing calls it)
 - ⛔ Shortcut recording / global shortcuts (features.md §7)
 - ⛔ Session recovery on app restart (explicitly abandoned, see §7.3)
 
@@ -733,7 +733,7 @@ Both are left for evaluation in later versions. The v0.1 boundary is clear:
 
 ### v0.3 (polish)
 
-- [ ] Hook uninstall in the Hooks tab (`HookInstaller.uninstall` is ready)
+- [x] Hook uninstall in the Hooks tab ([features.md §5.2](./features.md#52-uninstallation))
 - [ ] `.hopettheme` zip distribution + safe extraction checks (see §9.4)
 - [ ] Theme creation guide + sample project
 - [ ] User-defined state → animation mapping (edited in preferences)

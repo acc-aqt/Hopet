@@ -54,7 +54,7 @@ Rows marked ✅ in the §1 table are subscribed. The registrations, including th
 >
 > Note 2: the two failure hooks use distinct events because they mean different things. `PostToolUseFailure` → `error` includes non-zero exits from commands like `grep`/`head` and fires far too often; switching the seal to `error-interrupted` every time would make users think the session had failed, so `error` only triggers `cancelPending` (clearing any pending permission/answer bubble) and leaves the `PetState` unchanged. `StopFailure` → `stop_failure` means the turn really is over: it also clears pending bubbles and moves the session to `errorInterrupted` until the next `user_prompt` or `session_start`.
 >
-> Note 3: hooks written by an older Hopet are replaced at launch: `HookInstaller.isUpToDate` compares the installed commands with `claudeHooks(emitPath:)`, so routing changes reach existing installations. Hopet commands under an event that is no longer registered, such as the `Notification` hook of note 1, count as outdated and are removed too. Only Hopet's own commands are touched, even when a user command shares their group.
+> Note 3: hooks written by an older Hopet are replaced at launch, unless the user uninstalled the hooks: `HookInstaller.isUpToDate` compares the installed commands with `claudeHooks(emitPath:)`, so routing changes reach existing installations. Hopet commands under an event that is no longer registered, such as the `Notification` hook of note 1, count as outdated and are removed too. Only Hopet's own commands are touched, even when a user command shares their group.
 
 ### 1.2 Codex CLI (removed)
 

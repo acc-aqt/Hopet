@@ -1,17 +1,16 @@
 import SwiftUI
 
-/// Listener settings: one toggle per tool, acting as a soft mute (a compromise approach).
-/// Hooks are already written to ~/.claude/settings.json at app launch;
-/// these toggles do not touch the hook files themselves. When off, EventRouter silently drops events,
+/// Hook settings: a listener toggle per tool, plus installing and uninstalling the hooks themselves.
+/// The toggles are a soft mute (a compromise approach) and do not touch the hook files. When off, EventRouter silently drops events,
 /// and SceneRouter immediately clears that tool's bubbles that have no pending decision; bubbles still holding
 /// permission/askUser stay until the user decides. See preferences.md §3 / §6.1 / §11.6.
 struct HooksTab: View {
-    let installer: HookInstaller
+    @ObservedObject var setup: HookSetup
     @ObservedObject var configStore: ConfigStore
     @State private var doctorReport: String = ""
 
     var body: some View {
-        PreferencesPaneScaffold("Listeners") {
+        PreferencesPaneScaffold("Hooks") {
             ForEach(AITool.recognized, id: \.self) { tool in
                 HookToggleRow(
                     tool: tool,
@@ -22,11 +21,13 @@ struct HooksTab: View {
                 )
             }
 
-            if let failure = installer.lastInstallFailure {
-                InstallRefusedBlock(reason: failure)
+            HookSetupBlock(setup: setup, isEnabled: configStore.current.hooksEnabled)
+
+            if let failure = setup.failure {
+                HookFailureBlock(failure: failure)
             }
 
-            DoctorBlock(installer: installer, report: $doctorReport)
+            DoctorBlock(installer: setup.installer, report: $doctorReport)
         }
     }
 }
@@ -44,7 +45,7 @@ private struct HookToggleRow: View {
                         .foregroundStyle(isOn ? PixelPalette.mint : .secondary)
                     Text(isOn
                          ? "Hopet reacts to this terminal's hooks."
-                         : "Hooks remain installed; idle bubbles cleared, pending ones drain.")
+                         : "Events are ignored; idle bubbles cleared, pending ones drain.")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
@@ -55,13 +56,55 @@ private struct HookToggleRow: View {
     }
 }
 
-/// Shown when the last hook install refused to rewrite the Claude settings file, so hooks are not installed.
-private struct InstallRefusedBlock: View {
-    let reason: String
+private struct HookSetupBlock: View {
+    let setup: HookSetup
+    let isEnabled: Bool
+    @State private var confirmsUninstall = false
 
     var body: some View {
-        PixelCard("HOOKS NOT INSTALLED", accent: PixelPalette.candyPink, titleTint: PixelPalette.candyPink) {
-            Text(reason)
+        PixelCard("CLAUDE HOOKS", titleTint: PixelPalette.lemon) {
+            HStack(alignment: .center, spacing: 12) {
+                Text(isEnabled
+                     ? "Hopet keeps its hooks in the Claude settings file up to date at launch."
+                     : "Uninstalled. Hopet leaves the Claude settings file alone until you install the hooks again.")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if isEnabled {
+                    Button("Uninstall…") { confirmsUninstall = true }
+                        .buttonStyle(PixelButtonStyle(tint: PixelPalette.candyPink, prominent: false))
+                } else {
+                    Button("Install") { setup.install() }
+                        .buttonStyle(PixelButtonStyle(tint: PixelPalette.mint, prominent: true))
+                }
+            }
+        }
+        .alert(isPresented: $confirmsUninstall) {
+            Alert(
+                title: Text("Uninstall Hopet's hooks?"),
+                message: Text("Only Hopet's hooks are removed from \(setup.installer.settingsPath), "
+                              + "after a backup. Claude sessions already running may need a restart "
+                              + "to pick up the change."),
+                primaryButton: .destructive(Text("Uninstall")) { setup.uninstall() },
+                secondaryButton: .cancel()
+            )
+        }
+    }
+}
+
+private struct HookFailureBlock: View {
+    let failure: HookSetup.Failure
+
+    private var title: String {
+        switch failure.action {
+        case .install:   return "HOOKS NOT INSTALLED"
+        case .uninstall: return "HOOKS NOT UNINSTALLED"
+        }
+    }
+
+    var body: some View {
+        PixelCard(title, accent: PixelPalette.candyPink, titleTint: PixelPalette.candyPink) {
+            Text(failure.reason)
                 .font(.system(size: 11, design: .monospaced))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)

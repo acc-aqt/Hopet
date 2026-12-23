@@ -52,7 +52,7 @@ There is no Bindings tab (theme choice lives in Themes) and no Notifications tab
 |---|---|---|
 | Pet management | `ThemesTab` | "Import Theme…", theme list with animated preview, Apply, and Delete for user themes |
 | Appearance | `AppearanceTab` | One segmented control (Light / Dark / System), applied live |
-| Listener settings | `HooksTab` | Listener toggle for Claude and the Hook Doctor. No install or uninstall button: hooks are installed at launch (§6.1) |
+| Hook settings | `HooksTab` | Listener toggle for Claude, uninstall / install of the hooks, and the Hook Doctor |
 
 Overview shows the pet status, the session list and quick Display toggles; Behavior holds the notch bar and fallback top-bar toggles; About shows the version and the feedback link.
 
@@ -86,6 +86,7 @@ This is the only list of preference keys. `HopetConfig` owns the keys and defaul
 | `appearance` | `light` / `dark` / `system` | `system` | Applied live (§6.4) |
 | `activeThemeId` | String | `hopi.default` | The one global theme. If it points to a theme that no longer exists, `ThemeStore` falls back to `hopi.default` and writes that back |
 | `listeners.claudeCode` | Bool | `true` | Soft mute (§11.6): hook files stay untouched, events are dropped at runtime |
+| `hooksEnabled` | Bool | `true` | Whether launch keeps the hooks installed (§6.1). `false` after an uninstall in the Hooks tab, see [features.md §5.2](./features.md#52-uninstallation) |
 | `petPosition` | `[x, y]`, optional | absent | Bottom-left origin of the pet window in global screen coordinates, written when a drag ends (see features.md §3.3.2). Absent means the bottom right of the main screen; a position on a disconnected display is clamped back onto the main screen |
 
 The visibility toggles live in `UserDefaults` instead, so the toggles in Overview, Behavior and the menu bar share one value. `SceneRouter` observes them and shows or hides the windows immediately:
@@ -232,7 +233,7 @@ If validation fails, nothing was written. If a later step fails (disk full / per
 1. Create the `~/.hopet` folders and copy `hopet-emit`.
 2. If `config.json` does not exist, save the defaults, establishing the first-install baseline.
 3. Apply the appearance (§6.4).
-4. Install or refresh the hooks if needed (`ensureHooksInstalled()`, see [features.md §5.1](./features.md#51-first-time-installation-claude-code)). The listener toggle plays no role here: hooks stay installed while the listener is off (§11.6). A failure is logged and does not affect launch.
+4. Install or refresh the hooks if needed, unless `hooksEnabled` is `false` (`HookSetup.refreshAtLaunch()`, see [features.md §5.1](./features.md#51-first-time-installation-claude-code)). The listener toggle plays no role here: hooks stay installed while the listener is off (§11.6). A failure is logged, shown in the Hooks tab and does not affect launch.
 5. `ThemeStore.reload()`: built-in theme first, then the user themes (§5.2). If the active id no longer exists, fall back to `hopi.default` and write that back.
 6. Subscribe to appearance and listener changes, then start the socket server, the timers, the pet window and the notch bar.
 
@@ -244,6 +245,7 @@ Callers:
 
 - `AppearanceTab` writes `appearance`.
 - `HooksTab` writes `listeners`.
+- `HookSetup` reads `hooksEnabled` and writes it after a successful install or uninstall.
 - `ThemeStore` reads and writes `activeThemeId`.
 - `PetWindowController` reads `petPosition` and writes it when a drag ends.
 
@@ -284,7 +286,7 @@ Where the panel and theme code lives:
 | Animation renderers | `Pet/FrameAnimationView.swift`, `Pet/GIFAnimationView.swift` |
 | Startup and reaction to config changes | `App/SceneRouter.swift` |
 
-Tests: `HopetConfigTests` and `PreferencesTabTests` in `test/HopetTests/`. There are no tests for `UserThemeImporter` yet (§8).
+Tests: `HopetConfigTests`, `HookSetupTests` and `PreferencesTabTests` in `test/HopetTests/`. There are no tests for `UserThemeImporter` yet (§8).
 
 ---
 
@@ -309,19 +311,23 @@ Passing `swift build` is only the entry bar; UI changes must be verified locally
 7. **Listener toggle**:
    - Turn Claude off → bubbles without a pending request disappear, new events are ignored, `~/.claude/settings.json` is unchanged and the Doctor still reports the hooks as installed.
    - Turn it on again → the next prompt, tool call or request of a running session brings its bubble back.
-8. **Persistence**:
+8. **Hook uninstall**:
+   - Uninstall…, Cancel → nothing changes. Uninstall…, confirm → Hopet's commands are gone from `~/.claude/settings.json`, the user's own hooks remain, and the button reads Install.
+   - Restart the App → `~/.claude/settings.json` is unchanged. Install → the hooks are back.
+9. **Persistence**:
    - Change appearance, active theme and listener → restart the App → all restored.
-9. **Fallback tolerance**:
-   - Manually write invalid JSON to `~/.hopet/config.json` → the App launches without crashing, falls back to defaults and warns.
-   - Manually set `appearance` to an unknown value → only the appearance resets to `system`; the active theme and listeners are kept.
-   - Manually delete `~/.hopet/themes/<active-id>/` → launch the App, active falls back to `hopi.default`, and the config is written back automatically.
-10. **Pixel style consistency** (§11 acceptance):
+10. **Fallback tolerance**:
+    - Manually write invalid JSON to `~/.hopet/config.json` → the App launches without crashing, falls back to defaults and warns.
+    - Manually set `appearance` to an unknown value → only the appearance resets to `system`; the active theme and listeners are kept.
+    - Manually delete `~/.hopet/themes/<active-id>/` → launch the App, active falls back to `hopi.default`, and the config is written back automatically.
+11. **Pixel style consistency** (§11 acceptance):
     - Compare screenshots of the pet bubble and each Preferences tab side by side: stepped corner granularity, stroke weight, top highlight band and block shadow offset look like the same source in both light and dark themes.
     - When switching between tabs, card margins, button specs and font metrics are consistent across tabs (`PixelButtonStyle` / `PixelChrome` defaults in effect).
 
 Unit test coverage (`swift test`):
 
 - `HopetConfigTests`: decoding of missing, invalid and legacy fields, unknown version, pet position round-trip.
+- `HookSetupTests`: launch refresh, install and uninstall, and when the choice is saved.
 - `PreferencesTabTests`: the tab list.
 - `UserThemeImporter` tests are planned, not written: 8-slot completeness, type validation, slug normalization, rollback.
 
@@ -401,7 +407,7 @@ A change here changes the pet bubbles too: compare bubble screenshots before and
 To avoid breaking system-level behavior such as keyboard / VoiceOver / double-click editing, the following components **keep the system look**:
 
 - Window red/yellow/green buttons: keep the system look. Only the titlebar is made transparent (`titlebarAppearsTransparent = true`, `titleVisibility = .hidden`), letting the pixel background extend from top to bottom with the buttons floating over the pixel base.
-- Delete confirmation (SwiftUI `.alert`): system dialog, not custom-drawn.
+- Delete and uninstall confirmations (SwiftUI `.alert`): system dialog, not custom-drawn.
 - File selection `NSOpenPanel`: system dialog.
 - Popovers and menus: the `?` button in ThemesTab and its popover use the system look. The panel has no context menus or dropdowns.
 - Scroll bars.
@@ -466,7 +472,7 @@ Every tab starts with `PreferencesPaneScaffold("<Title>") { ... }` and is compos
 | OverviewTab | `PixelPetCard` (state glyph + session count + Locate) next to `PixelDisplayCard` (`Show notch bar` / `Show pet`), a `PixelCard` with the session list below | The toggles write the `UserDefaults` keys of §4.3. Each session row: state-color dot + tool name + title + `badgeLabel` + elapsed time + gray `×` button |
 | ThemesTab | Prominent "Import Theme…" button + `?` help popover, then one `PixelCard` per theme (56×56 preview, version, `[user]` badge, description, id, Apply / Delete) | The preview plays the theme's `idle` animation in a `PixelChrome` frame |
 | AppearanceTab | `PixelCard` with a three-way `PixelSegmentedControl` | A line below explains what is currently in effect |
-| HooksTab | One `PixelCard` per entry of `AITool.recognized` (currently only Claude) with `PixelToggle`; "HOOKS NOT INSTALLED" card if the last install was refused; Hook Doctor card with "Run" and its output | The toggle is a soft mute: hooks are written at launch regardless. When it is off, `EventRouter` drops events, and `SceneRouter` removes the tool's bubbles that have no pending decision; a session holding one is removed once it is settled |
+| HooksTab | One `PixelCard` per entry of `AITool.recognized` (currently only Claude) with `PixelToggle`; "CLAUDE HOOKS" card with Uninstall… / Install; "HOOKS NOT INSTALLED" / "HOOKS NOT UNINSTALLED" card if the last action failed; Hook Doctor card with "Run" and its output | The toggle is a soft mute and does not touch the hooks. When it is off, `EventRouter` drops events, and `SceneRouter` removes the tool's bubbles that have no pending decision; a session holding one is removed once it is settled |
 | BehaviorTab | A single Notch `PixelCard` with two `PixelToggleRow`s | `Show notch bar` is the master switch; `Show top bar on non-notch displays` only controls the fallback top bar on screens without a physical notch |
 | AboutTab | Centered `PixelCard`: project title + version + one-line description + feedback link | |
 | Import sheet | `PixelCard` with the theme name field, "Choose Folder / Zip…", a 2-column grid of 8 `PixelDropSlot`s or the Codex pet summary, status line, Cancel / Import | Errors are red, scan warnings have an orange heading, missing states are listed in the secondary color |
@@ -481,7 +487,7 @@ For each modified / new view in the Preferences panel, except the system-look co
 - [ ] All shadows are blocks (`offset` + `fill`); **no** `.shadow(radius:)`.
 - [ ] All text uses monospaced (per the §11.4 table); **no** semantic fonts like `.headline` / `.title`.
 - [ ] All images use `.interpolation(.none).antialiased(false)`.
-- [ ] Both light and dark modes have been switched and verified locally (§8 step 2 + step 10).
+- [ ] Both light and dark modes have been switched and verified locally (§8 step 2 + step 11).
 - [ ] Non-pixelated components (§11.2.3) keep the system look and are not wrongly wrapped in `PixelChrome`.
 
 ### §11.8 Risks and rollback
