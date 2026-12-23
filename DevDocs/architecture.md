@@ -206,6 +206,7 @@ flowchart LR
 - `PetStageView` (SwiftUI) — one pet + the column of session bubbles directly above its head (**vertical stack + ScrollView**, see §12.4)
 - `PetBadgeView` — the pet itself: the theme's animation for the current state, or a text badge when the theme has none
 - `SessionBubbleView` — a single session bubble: default card / permission card / AskUserQuestion answer card / ExitPlanMode card / plain question card
+- `SubagentListView` — the subagent line and list inside the default card (§12.4)
 - `FrameAnimationView` — picks the renderer for each `FrameAnimation` case: PNG frame sequence, GIF or Codex pet sprite sheet
 - `GIFAnimationView` — decodes user theme GIFs with `ImageIO` and preserves variable frame delays
 - `InputCoordinator` — the entry point for user actions in the bubbles and the notch. It holds no state: decisions are forwarded to `PermissionPrompter`, and ✕ removes the session
@@ -301,7 +302,7 @@ The reverse channel (Hopet → `hopet-emit`) has exactly one message, `Permissio
 
 The pet is **globally unique**: all active sessions share one `PetInstance`. Its `aggregatedState` is the highest-priority session state, and `drivenBySessionId` names that session, the leader, whose bubble is highlighted (§7.5).
 
-`SessionBubble` is the view model of one bubble, derived from its `Session` on every render. It has no "expanded" flag: a bubble is expanded exactly while its session has a pending card. The elapsed time is not part of it either; the view computes it from `Session.stateSince`.
+`SessionBubble` is the view model of one bubble, derived from its `Session` on every render. A bubble turns into a large card exactly while its session has a pending request; there is no flag for that. Whether the subagent list is expanded is the user's choice. `SessionRegistry.expandedSubagentLists` keeps it apart from the Session, because it must survive a dismissed bubble; it is forgotten when the session ends or Hopet quits. The elapsed time is not part of it either; the view computes it from `Session.stateSince`.
 
 **Bubble lifecycle**:
 - **Creation**: `session_start`, or for an unknown session any event that starts a flow: `user_prompt`, `pre_tool_use`, `permission_ask`, `ask_user`. Other events of an unknown session are dropped, because a late frame would otherwise create a zombie bubble. Of a subagent's events, only a request creates one (§7.4)
@@ -647,16 +648,16 @@ The pet is globally unique, and the bubble column is a **vertical stack pinned a
 **Arrangement rules**:
 
 1. Sorted by `Session.startedAt` descending: the newest session is at the head of the list (top), the oldest at the end (directly above the pet's head)
-2. Viewport height = `min(estimate, maxBubbleViewportHeight)`, where estimate is the sum of each bubble's estimated height by `pendingKind` plus spacing. The bound is the larger of the default cards visible at once and one plan-approval card
+2. Viewport height = the smaller of an estimate and a bound (`PetStageView.bubbleViewportHeight`), where estimate is the sum of each bubble's estimated height by `pendingKind`, its subagent list and the spacing. The bound is the larger of the default cards visible at once and one plan-approval card, plus the tallest subagent list, so expanding a list does not push another card out of view
 3. The viewport uses only the estimate, never the measured height: feeding the measurement back made the two drive each other and cut off the top card. The estimates are deliberately generous for the same reason. The measured height only drives the scroll thumb and re-scrolling
 4. When the content is shorter than the viewport, all bubbles are bottom-aligned, directly above the pet's head
 5. When it is taller, the top overflows; the `PixelScrollThumb` on the right indicates this and the user scrolls up to see more
-6. When a pending card appears, the list scrolls to it; with several, to the one of the newest session. Otherwise it stays at the oldest bubble
+6. When a pending card appears, the list scrolls to it; with several, to the one of the newest session. Otherwise it keeps the bubble in view whose subagent list the user expanded last, or stays at the oldest bubble
 7. The window height follows the viewport, with the pet pinned to the bottom, so an empty bubble area never keeps the pet out of the upper half of the screen
 
 **Leader highlight**: the bubble of `PetInstance.drivenBySessionId` gets a slightly thicker border than the others.
 
-**Default card**: directory and title in the first line, with a `stateDurationPhrase` ("running 3s" / "5m ago") on the right; `lastAssistantMessage` in the second line, or the state label when there is none. The ✕ in the top-right corner clears zombie bubbles — if a live session is closed by mistake, its next event that starts a flow (§6.5) brings it back.
+**Default card**: directory and title in the first line, with a `stateDurationPhrase` ("running 3s" / "5m ago") on the right; `lastAssistantMessage` in the second line, or the state label when there is none. The ✕ in the top-right corner clears zombie bubbles — if a live session is closed by mistake, its next event that starts a flow (§6.5) brings it back. Once the session has subagents, `SubagentListView` follows below. Its summary line and rows have fixed heights, so the estimate can include the exact height of the list.
 
 **When a Permission is triggered**: the bubble becomes a decision card with the tool name, the tool input (scrollable, with invisible characters made visible and long previews cut, see [features.md §3.4.1](./features.md#341-permissionrequest-auto-expand)) and Deny / Handoff / Allow. Handoff sends `ask`, so Claude uses its own terminal prompt. `ExitPlanMode` gets a plan-approval card instead, with the plan markdown and a feedback field whose text is sent as the deny reason.
 

@@ -39,6 +39,7 @@
 | Session bubbles (**vertical stack above the pet's head, scrollable**, one bubble = one active session) | ✅ | |
 | State aggregation (multiple sessions → single pet, by priority) | ✅ see [hooks-and-priority.md](./hooks-and-priority.md) | |
 | Subagent requests shown on the main session | ✅ Permission requests and questions put the parent session into the waiting state; other subagent events do not create bubbles | |
+| Subagents of a session as an expandable list in its bubble | ✅ type, state and elapsed time, see [§3.5.7](#357-subagent-list) | |
 | Click the pet itself → start a new session | ⛔ out of scope (see [architecture.md §12.5](./architecture.md#125-about-free-form-message-input-in-bubbles--a-feature-not-done-in-v01)) | |
 | PermissionRequest decisions (Deny / Handoff / Allow) in the bubble and the notch | ✅ synchronous reply over the hook socket, works across all hosts | |
 | AskUserQuestion answer card in the bubble and the notch | ✅ hook replies with `updatedInput.answers`, works across all hosts | |
@@ -238,7 +239,7 @@ Bubbles are **stacked vertically above the pet's head + scroll in a ScrollView**
 
 #### 3.5.1 Default Content
 
-The default card (with no pending item) has two lines:
+The default card (with no pending item) has two lines, followed by the subagent list (§3.5.7) once the session has subagents:
 
 ```
 ┌──────────────────────────────────────────────┐
@@ -267,7 +268,7 @@ The pet's aggregated state is driven by the "highest-priority session" (see [hoo
 
 #### 3.5.4 Expansion Behavior (Driven by pendingKind)
 
-A bubble's form is determined entirely by `Session.pendingKind`; no user click is needed:
+Which card a bubble shows is determined entirely by `Session.pendingKind`; no user click is needed. Only the subagent list inside the default card opens by click (§3.5.7):
 
 | pendingKind | Form | Trigger |
 | --- | --- | --- |
@@ -281,11 +282,31 @@ Each bubble has a ✕ in its top right; what it does depends on the card, see §
 
 #### 3.5.5 Adapting to Screen Edges
 
-The window height follows the bubbles: `PetStageView.stageHeight(sessions:)` adds up the estimated card heights, capped at `maxBubbleViewportHeight`, and the pet. Bubbles beyond the cap scroll. The window is clamped to the visible area of the screen (§3.3.2), and the bubbles stay pinned above the pet's head.
+The window height follows the bubbles: `PetStageView.stageHeight(sessions:expandedSubagentLists:)` adds up the estimated card heights, capped as described in [architecture.md §12.4](./architecture.md#124-session-bubble-layout-algorithm), and the pet. Bubbles beyond the cap scroll. The window is clamped to the visible area of the screen (§3.3.2), and the bubbles stay pinned above the pet's head.
 
 #### 3.5.6 Number of Bubbles
 
 No hard limit. About five default cards fit before the list scrolls; a pixel scroll thumb on the right shows that there is more.
+
+#### 3.5.7 Subagent List
+
+While a session has subagents, its default card ends with a line such as `2 agents`. A click expands the list below it, another click collapses it:
+
+```
+│ ⌄ 2 agents                                   │
+│ ● Explore                         running 5m │
+│ ● my-plugin:reviewer             running 40s │
+│ ✓ general-purpose             finished in 4m │
+```
+
+- The line counts only running agents. When all have finished it says `No agents running`, and the list still shows them
+- Each row shows the agent type, whether it is running, and the elapsed time, which stands still when the agent finishes
+- Running agents come first, the oldest at the top. Finished ones follow, dimmed and with a checkmark, until the next prompt of the user
+- At most five rows are visible; with more, the list scrolls and shows a pixel scroll thumb
+- The list starts collapsed and never opens by itself. The choice is kept per session until the session ends or Hopet quits, also while a request card replaces the default card or after the bubble was dismissed
+- The list is read-only, and the notch does not show it
+
+Which events change the list, and why, is in [architecture.md §7.4](./architecture.md#74-subagent-events).
 
 ---
 

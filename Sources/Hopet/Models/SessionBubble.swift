@@ -15,6 +15,9 @@ public struct SessionBubble: Identifiable, Sendable {
     public var pendingQuestion: String?
     public var pendingAskUser: PendingAskUser?
     public var pendingPermission: PendingPermission?
+    /// In display order; the default card shows them as a collapsed line or a list.
+    public var subagents: [Subagent]
+    public var isSubagentListExpanded: Bool
 
     public init(
         id: String,
@@ -26,7 +29,9 @@ public struct SessionBubble: Identifiable, Sendable {
         lastAssistantMessage: String? = nil,
         pendingQuestion: String? = nil,
         pendingAskUser: PendingAskUser? = nil,
-        pendingPermission: PendingPermission? = nil
+        pendingPermission: PendingPermission? = nil,
+        subagents: [Subagent] = [],
+        isSubagentListExpanded: Bool = false
     ) {
         self.id = id
         self.tool = tool
@@ -38,5 +43,7 @@ public struct SessionBubble: Identifiable, Sendable {
         self.pendingQuestion = pendingQuestion
         self.pendingAskUser = pendingAskUser
         self.pendingPermission = pendingPermission
+        self.subagents = subagents
+        self.isSubagentListExpanded = isSubagentListExpanded
     }
 }
