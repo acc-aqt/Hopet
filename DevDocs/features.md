@@ -314,6 +314,7 @@ While a session has subagents, its default card ends with a line such as `2 agen
 - The line counts only running agents. When all have finished it says `No agents running`, and the list still shows them
 - Each row shows the agent type, whether it is running, and the elapsed time, which stands still when the agent finishes
 - Running agents come first, the oldest at the top. Finished ones follow, dimmed and with a checkmark, until the next prompt of the user
+- An agent that sends no events for 10 minutes is taken off the list. One that is still inside a long command returns with its next event
 - At most five rows are visible; with more, the list scrolls and shows a pixel scroll thumb
 - The list starts collapsed and never opens by itself. The choice is kept per session until the session ends or Hopet quits, also while a request card replaces the default card or after the bubble was dismissed
 - The list is read-only, and the notch does not show it

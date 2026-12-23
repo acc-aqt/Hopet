@@ -169,6 +169,7 @@ public final class EventRouter {
             default:
                 break
             }
+            s.noteSubagentEvent(id: id, at: event.timestamp)
         }
     }
 

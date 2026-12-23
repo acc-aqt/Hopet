@@ -390,6 +390,7 @@ The hooks do not say which request a tool event belongs to. When one agent runs 
 | **Completed naturally returns to idle** | `CompletedDecayTimer` scans every second and switches `completed` back to `idle` after ≥ 2 s |
 | **Long-running toolUse** | `toolUse` **is never degraded to idle**, so long tasks such as `npm install` / `pytest` are not mistaken for idle halfway through. It ends with the next event, or with the stale session cleanup below |
 | **Stale session cleanup (10 min)** | `CompletedDecayTimer` also removes a session in any state after ≥ 10 min without an event (`Session.lastActivityAt`). A fallback for hosts such as the VS Code Claude extension that do not send the `SessionEnd` hook. Subagent events count as events of their session. A session with an open request is kept, because Claude is waiting for the user, and a request that leaves the queue restarts the 10 min. A session that is still alive returns with its next prompt or tool call |
+| **Quiet subagent cleanup (10 min)** | `CompletedDecayTimer` removes a running subagent after ≥ 10 min without an event of its own (`Subagent.lastEventAt`), even while its session stays active; see §7.4. The removal restarts the 10 min of the session |
 | **Same-directory dead session cleanup (90 s)** | `EventRouter.pruneStaleSiblings`: when a `session_start` arrives, other sessions of the same tool with the same `cwd` and no event for > 90 s are removed, unless they have an open request or running subagents: an agent inside one long command sends no events, and its later events would not bring the bubble back. Handles repeatedly launching `claude` in one directory without a `SessionEnd`. The terminal is not compared, and the state is no criterion: parallel sessions in one directory are legitimate, and a live one is often `idle` between turns |
 | **Recovery after app restart** | Not done. Session state is not persisted; restarting the app loses all Sessions, and each one is rebuilt by its next event that starts a flow (§6.5) |
 
@@ -415,6 +416,13 @@ A request never waits unseen:
 - After a stop, only a new tool call or request with a later timestamp marks the agent as running again. Hook processes overlap, so the last events from before the stop can arrive after it. Timestamps have a resolution of one second, so a new call within the second of the stop is not recognized; the next one is.
 - `user_prompt` removes finished agents. Claude Code runs `UserPromptSubmit` also when a background agent reports back to its session; such a prompt starts with `<task-notification>` and removes nothing, or finished agents would vanish as soon as they report.
 - `session_start` empties the list, except after a compaction (`source` is `compact`), which continues the same session while background agents keep working.
+
+**Lost stop events.** An agent whose stop never arrives, for example because it was killed, would stay in the list as running forever. A running agent is therefore removed after 10 minutes without events.
+
+- An agent with an open request is never removed: its hook is still connected and it waits for the user. Once the request is settled, its 10 minutes start again.
+- Finished agents are not affected.
+- A later event of a removed agent brings its row back like that of an agent whose start was missed: as running, with the elapsed time counted from that event.
+- Known limit: an agent sends no events while it is inside one command, so a command longer than 10 minutes makes it disappear early. Its next event brings it back as long as the session has its bubble. That is why the removal counts as activity of the session: with a quiet main agent, both would otherwise be removed in the same scan, and events of a subagent create no session. A command that runs more than about 20 minutes in an otherwise quiet session still loses the bubble until the main agent does something.
 
 ### 7.5 Aggregated Pet State (multiple sessions → single pet)
 

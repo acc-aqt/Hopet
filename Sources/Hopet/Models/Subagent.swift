@@ -7,12 +7,15 @@ public struct Subagent: Codable, Identifiable, Hashable, Sendable {
     public var startedAt: Date
     /// nil while the agent is running.
     public var finishedAt: Date?
+    /// Drives the cleanup of agents whose stop event was lost.
+    public var lastEventAt: Date
 
     public init(id: String, type: String, startedAt: Date, finishedAt: Date? = nil) {
         self.id = id
         self.type = type
         self.startedAt = startedAt
         self.finishedAt = finishedAt
+        self.lastEventAt = startedAt
     }
 
     public var isRunning: Bool { finishedAt == nil }
@@ -44,5 +47,16 @@ extension Session {
     mutating func markSubagentFinished(id: String, at timestamp: Date) {
         guard let index = subagents.firstIndex(where: { $0.id == id && $0.isRunning }) else { return }
         subagents[index].finishedAt = timestamp
+    }
+
+    mutating func noteSubagentEvent(id: String, at timestamp: Date) {
+        guard let index = subagents.firstIndex(where: { $0.id == id }) else { return }
+        subagents[index].lastEventAt = max(subagents[index].lastEventAt, timestamp)
+    }
+
+    /// Removes running agents whose stop event was lost. An agent with an open request is alive, however long the user takes.
+    mutating func removeLostSubagents(where isLost: (Subagent) -> Bool) {
+        let waitingIds = Set(pendingRequests.compactMap(\.agentId))
+        subagents.removeAll { $0.isRunning && !waitingIds.contains($0.id) && isLost($0) }
     }
 }

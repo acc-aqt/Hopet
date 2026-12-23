@@ -62,11 +62,13 @@ public final class SessionRegistry: ObservableObject {
         guard requests != s.pendingRequests else { return }
 
         let mainAgentState = s.mainAgentState
+        let settledAgentIds = s.pendingRequests.filter { !requests.contains($0) }.compactMap(\.agentId)
         patch(sessionId) {
             $0.pendingRequests = requests
             $0.stateBehindRequests = requests.isEmpty ? nil : mainAgentState
-            // Without this, a session answered after a long wait would be cleaned up as stale at once.
+            // Without this, a session or agent answered after a long wait would be cleaned up as stale at once.
             $0.lastActivityAt = Date()
+            for id in settledAgentIds { $0.noteSubagentEvent(id: id, at: Date()) }
         }
         // The celebration belongs to the end of the turn, not to a request answered afterwards.
         let restingState = mainAgentState == .completed ? .idle : mainAgentState
