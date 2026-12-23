@@ -186,6 +186,14 @@ final class SubagentListTests: XCTestCase {
         XCTAssertEqual(rows, ["a ✓"])
     }
 
+    func testReportOfABackgroundAgentKeepsTheTitleAndThePrompt() {
+        send(.userPrompt, payload: ["prompt": "fix the login bug"])
+        send(.userPrompt, payload: ["prompt": "<task-notification>\n<task-id>a</task-id>\n</task-notification>"])
+        XCTAssertEqual(session?.title, "fix the login bug")
+        XCTAssertEqual(session?.lastPromptSnippet, "fix the login bug")
+        XCTAssertEqual(session?.currentState, .responding)
+    }
+
     /// Compaction restarts the session in place while background agents keep working.
     func testCompactionKeepsAgentsAndOtherSessionStartsDropThem() {
         send(.userPrompt)

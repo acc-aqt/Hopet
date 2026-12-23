@@ -412,7 +412,7 @@ A request never waits unseen:
 - `subagent_stop` marks it finished. A stop for an unknown id is ignored: Claude Code also sends it for internal agents such as prompt suggestions.
 - A tool event or request of an agent without a row adds the row, because the start was missed, for example while the bubble was dismissed. Its elapsed time then counts from that event.
 - After a stop, only a new tool call or request with a later timestamp marks the agent as running again. Hook processes overlap, so the last events from before the stop can arrive after it. Timestamps have a resolution of one second, so a new call within the second of the stop is not recognized; the next one is.
-- `user_prompt` removes finished agents. Claude Code runs `UserPromptSubmit` also when a background agent reports back to its session; such a prompt starts with `<task-notification>` and removes nothing, or finished agents would vanish as soon as they report.
+- `user_prompt` removes finished agents. Claude Code runs `UserPromptSubmit` also when a background agent reports back to its session; such a prompt starts with `<task-notification>` and removes nothing, or finished agents would vanish as soon as they report. It also leaves the session's title and prompt text as they were, because the user did not write it.
 - `session_start` empties the list, except after a compaction (`source` is `compact`), which continues the same session while background agents keep working.
 
 ### 7.5 Aggregated Pet State (multiple sessions → single pet)

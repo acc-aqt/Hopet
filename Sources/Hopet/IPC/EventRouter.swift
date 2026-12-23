@@ -262,7 +262,9 @@ public final class EventRouter {
 
             switch event.event {
             case .userPrompt:
-                if let snippet = event.stringValue(forKey: "prompt") {
+                let prompt = event.stringValue(forKey: "prompt")
+                let isReport = Self.isBackgroundTaskReport(prompt ?? "")
+                if let snippet = prompt, !isReport {
                     s.lastPromptSnippet = String(snippet.prefix(256))
                     // Refresh the title on every prompt: the session title follows the current context instead of freezing on the first prompt.
                     // Otherwise, after several prompts, the bubble header would still show the start of the first one.
@@ -277,7 +279,7 @@ public final class EventRouter {
                 // New turn: clear the previous turn's assistant ending so the "thinking" context
                 // doesn't still show an irrelevant reply from minutes ago.
                 s.lastAssistantMessage = nil
-                if !Self.isBackgroundTaskReport(event.stringValue(forKey: "prompt") ?? "") {
+                if !isReport {
                     s.subagents.removeAll { !$0.isRunning }
                 }
             case .askUser where !event.isSyncRequest:
