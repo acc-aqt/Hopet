@@ -39,7 +39,7 @@
 | Session bubbles (**vertical stack above the pet's head, scrollable**, one bubble = one active session) | ✅ | |
 | State aggregation (multiple sessions → single pet, by priority) | ✅ see [hooks-and-priority.md](./hooks-and-priority.md) | |
 | Subagent requests shown on the main session | ✅ Permission requests and questions put the parent session into the waiting state; other subagent events do not create bubbles | |
-| Subagents of a session as an expandable list in its bubble | ✅ type, state and elapsed time, see [§3.5.7](#357-subagent-list) | |
+| Subagents of a session as an expandable list in its bubble | ✅ task description or type, state, elapsed time and current activity, see [§3.5.7](#357-subagent-list) | |
 | Request queue per session | ✅ Simultaneous requests are answered one after another, oldest first (§3.4.3) | |
 | Click the pet itself → start a new session | ⛔ out of scope (see [architecture.md §12.5](./architecture.md#125-about-free-form-message-input-in-bubbles--a-feature-not-done-in-v01)) | |
 | PermissionRequest decisions (Deny / Handoff / Allow) in the bubble and the notch | ✅ synchronous reply over the hook socket, works across all hosts | |
@@ -306,13 +306,18 @@ While a session has subagents, its default card ends with a line such as `2 agen
 
 ```
 │ ⌄ 2 agents                                   │
-│ ● Explore                         running 5m │
-│ ● my-plugin:reviewer             running 40s │
+│ ● Spec review of diff             running 5m │
+│   Bash: swift test                           │
+│ ● Explore                        running 40s │
+│   Read: EventRouter.swift                    │
 │ ✓ general-purpose             finished in 4m │
 ```
 
 - The line counts only running agents. When all have finished it says `No agents running`, and the list still shows them
-- Each row shows the agent type, whether it is running, and the elapsed time, which stands still when the agent finishes
+- Each row shows the task description, whether the agent is running, and the elapsed time, which stands still when the agent finishes
+- Without a description that is known to belong to the agent, the row shows the agent type. Foreground agents therefore show their type until they finish
+- Running agents have a second line with the current tool: with the file name for file tools, the start of the command for Bash, and only the tool name for others. Between tool calls it says `Working…`. The start of a Bash command is visible on the desktop without a permission prompt; this is a deliberate choice
+- Long text is cut to one line
 - Running agents come first, the oldest at the top. Finished ones follow, dimmed and with a checkmark, until the next prompt of the user
 - A running agent is taken off the list when the main turn ends and Claude no longer names it as a background task, or when it sends no events for 10 minutes. One that is still working, for example inside a long command, returns with its next event
 - At most five rows are visible; with more, the list scrolls and shows a pixel scroll thumb
