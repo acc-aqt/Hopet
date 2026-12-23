@@ -13,6 +13,10 @@
 </p>
 
 <p align="center">
+  <img src="./DevDocs/assets/hopet-demo.gif" alt="The terminal is minimized while Claude Code works. The pet stays next to TextEdit, takes a typed answer to a question and a click on Allow, and shows the result." width="800" />
+</p>
+
+<p align="center">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
   <img src="https://img.shields.io/badge/Swift-5.10-F05138.svg?logo=swift&logoColor=white" alt="Swift 5.10" />
   <img src="https://img.shields.io/badge/macOS-14%2B-000000.svg?logo=apple&logoColor=white" alt="macOS 14+" />
