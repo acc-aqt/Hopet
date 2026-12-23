@@ -37,14 +37,14 @@ public final class EventRouter {
     /// Signals that the agent's open requests no longer wait for an answer in Hopet:
     /// - postToolUse: the tool for the last PermissionRequest actually ran (user allowed in the terminal).
     /// - error: the tool failed (including the user denying / cancelling in the terminal).
-    /// - stop, stopFailure: the agent's turn ended, normally or by an API error.
+    /// - stop, stopFailure, subagentStop: the agent's turn ended, normally or by an API error.
     /// - userPrompt: a new turn started. An interrupted turn sends no stop event.
     /// - askUserResolved: AskUserQuestion has been answered (on either side).
     /// Subagent events release only the subagent's own requests.
     /// Runs before the state transition: an emptied queue shows the state behind it, which `completed` then replaces.
     private func releaseSettledRequests(_ event: StateEvent) {
         switch event.event {
-        case .postToolUse, .error, .stop, .stopFailure, .userPrompt, .askUserResolved:
+        case .postToolUse, .error, .stop, .stopFailure, .subagentStop, .userPrompt, .askUserResolved:
             permissionPrompter.releaseRequests(sessionId: event.sessionId, agentId: event.agentId)
         default:
             break

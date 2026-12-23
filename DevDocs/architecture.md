@@ -375,6 +375,7 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 
 - `post_tool_use`, `error`, `ask_user_resolved`: the tool ran, failed or was answered, so the decision was made elsewhere. This releases only requests of the agent that sent the event, including subagents, whose events are otherwise dropped (§7.4).
 - `stop`, `stop_failure`: the main turn is over, so the main agent's requests no longer wait for an answer. Background subagents outlive the turn, so their requests stay and the session keeps its waiting state.
+- `subagent_stop`: that subagent is done, so its own requests are released. Those of other agents stay.
 - `user_prompt`: a new turn has started, so requests the main agent left behind belong to an earlier one. An interrupted turn sends no `Stop` hook, which makes the prompt the first sign that it is over. Subagent requests stay.
 - A disconnect of `hopet-emit`: removes only the request of that connection.
 - Removal of the session, whatever the reason: all its requests are released. `PermissionPrompter` listens to the registry's `.removed` broadcast, so code that removes a session does not have to think of its requests. A `session_start` for a known session, for example after a resume, replaces that session and counts as a removal.

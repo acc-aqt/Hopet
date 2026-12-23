@@ -211,6 +211,19 @@ final class RequestQueueTests: XCTestCase {
         }
     }
 
+    func testStopOfASubagentReleasesOnlyItsOwnRequests() throws {
+        try send(.userPrompt)
+        let main = try askPermission("r1")
+        let stopped = try [askPermission("r2", agent: "a"), askQuestion("q3", agent: "a")]
+        let other = try askQuestion("q4", agent: "b")
+
+        try send(.subagentStop, agent: "a")
+        XCTAssertEqual(stopped.map { $0.outcome() }, [.handedBack, .handedBack])
+        XCTAssertEqual(main.outcome(), .waiting)
+        XCTAssertEqual(other.outcome(), .waiting)
+        XCTAssertEqual(session?.pendingRequests.map(\.requestId), ["r1", "q4"])
+    }
+
     func testEndOfMainTurnReleasesOnlyRequestsOfTheMainAgent() throws {
         try send(.userPrompt)
         let permission = try askPermission("r1")
