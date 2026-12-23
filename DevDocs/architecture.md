@@ -125,8 +125,8 @@ Permission requests and AskUserQuestion use the same path, but the connection st
 ### 4.3 Build and Release
 
 - **Toolchain**: Swift 5.10+ with SwiftPM; the Command Line Tools are enough. A universal binary needs a full Xcode install.
-- **Packaging**: `scripts/build-release.sh` builds `dist/Hopet.app` and a `.dmg`. CI only builds and tests; it produces no artifacts, and no release is published yet (see the [README](../README.md#install)).
-- **Code signing**: no Apple Developer ID; the script signs ad hoc (`codesign --sign -`) and the app is not notarized. Gatekeeper therefore blocks the first launch; the workaround is in the [README](../README.md#build-from-source).
+- **Packaging**: `scripts/build-release.sh` builds `dist/Hopet.app` and a `.dmg`. CI only builds and tests; it produces no artifacts. Releases are built locally with `--universal` and uploaded by hand to GitHub Releases, with a SHA-256 checksum.
+- **Code signing**: no Apple Developer ID; the script signs ad hoc (`codesign --sign -`) and the app is not notarized. Gatekeeper therefore blocks the first launch; the workaround is in the [README](../README.md#install).
 - **Homebrew distribution** (v0.2+, not implemented): possibly maintain our own tap (`brew install --cask <user>/hopet/hopet`) as circumstances allow. **No commitment to getting into the official Homebrew cask repository** — the official cask acceptance rules for unsigned apps keep changing, and acceptance depends on the signing/notarization status at that time.
 - **Auto-update** (v0.2+, not implemented): Sparkle 2 (note: the Sparkle update flow for unsigned apps requires additional EdDSA signing configuration instead of code signing).
 
@@ -567,7 +567,7 @@ The raw JSON of hook input may contain sensitive data such as the full prompt, t
 - `hopet-emit` forwards only allow-listed fields (§8.4.3). Tool output (`tool_response`) is not among them, so it never reaches the app.
 - Sessions are not persisted (§7.3).
 - The app has no log file. `HopetLog` has two outputs:
-  - `info` / `warn` / `error` go to the macOS unified log (subsystem `com.hopet.app`). They report app events such as startup, hook installation and invalid settings or themes, including file paths and error texts, but nothing from hook payloads. `debug` messages are off.
+  - `info` / `warn` / `error` go to the macOS unified log (subsystem `io.github.acc-aqt.hopet`). They report app events such as startup, hook installation and invalid settings or themes, including file paths and error texts, but nothing from hook payloads. `debug` messages are off.
   - `trace` lines go to stderr, which is visible when the app is started from a terminal. They contain the event kind, tool, state changes, decisions, the last directory name of a new session, error texts and the first 8 characters of session and request ids. Two lines go further: `stop` prints the first 32 characters of Claude's reply, and the same-directory cleanup prints the full working directory.
 
 **Exception: `hopet-emit` troubleshooting log.** `hopet-emit` writes nothing to disk by default. When the hook process environment contains `HOPET_EMIT_DEBUG=1`, it appends each outgoing envelope (which includes payload fields such as the prompt and tool input) plus terminal-detection diagnostics to `~/.hopet/logs/emit-debug.log`. The file is opened with mode 0600 and re-tightened to 0600 on every write. This is a developer opt-in set outside the app, so the app does not show that it is active.
