@@ -507,6 +507,7 @@ The decision of "which hook maps to which event" lives in these flags inside set
 
 - String values are cut to 256 characters. Dotted entries such as `tool_input.command` are copied as separate, equally cut fields. The nested `tool_input` object is passed whole, because the permission card must not be limited to 256 characters (its own limits are in [features.md §3.4.1](./features.md#341-permissionrequest-auto-expand)) and the AskUserQuestion card needs the full question list.
 - `agent_id` and `agent_type` are included so Hopet can tell which agent sent an event (§7.4). An agent's report (`last_assistant_message`) and the `background_tasks` of `SubagentStop` are not.
+- `tool_response.agentId` is the only field taken from a tool response, and only for the `Agent` tool. It links the task description to the launched agent (§7.4). The rest of that response, which repeats the prompt and can contain the agent's report, is not forwarded.
 - `assistant_message` is not in the list: `hopet-emit` adds it itself for the `Stop` hook, from stdin or from the transcript.
 
 ### 8.5 Codex Hooks (removed)
@@ -586,7 +587,7 @@ No data leaves the machine. What Hopet handles, and where it stays:
 
 The raw JSON of hook input may contain sensitive data such as the full prompt, tool input, tool output and file paths. By default Hopet writes none of it to disk:
 
-- `hopet-emit` forwards only allow-listed fields (§8.4.3). Tool output (`tool_response`) is not among them, so it never reaches the app.
+- `hopet-emit` forwards only allow-listed fields (§8.4.3). Of tool output (`tool_response`) only the id of a launched agent is among them, so the output itself never reaches the app.
 - Sessions are not persisted (§7.3).
 - The app has no log file. `HopetLog` has two outputs:
   - `info` / `warn` / `error` go to the macOS unified log (subsystem `io.github.acc-aqt.hopet`). They report app events such as startup, hook installation and invalid settings or themes, including file paths and error texts, but nothing from hook payloads. `debug` messages are off.

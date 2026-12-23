@@ -156,12 +156,14 @@ for (k, v) in args.excludes {
 
 // MARK: - Build StateEvent payload (whitelist fields only)
 
+let launchedAgentIdKey = "tool_response.agentId"
 let allowedKeys: [String] = [
     "tool_name",
     "tool_input",                   // For AskUserQuestion, keep the whole original tool_input; the bubble needs the questions list
     "tool_input.command",
     "tool_input.file_path",
     "tool_input.question",
+    launchedAgentIdKey,             // Links the Agent tool's description to the launched agent; nothing else of a response is forwarded
     // The UserPromptSubmit hook's prompt: Hopet uses it to generate the session title.
     // Without it in the allowlist, the bubble always falls back to cwd as the title.
     "prompt",
@@ -182,6 +184,8 @@ let allowedKeys: [String] = [
 var safePayload: [String: Any] = [:]
 for path in allowedKeys {
     if var v = value(at: path, in: hookJson) {
+        // Responses of other tools can hold any data under the same name.
+        if path == launchedAgentIdKey, !(v is String) || stringify(hookJson["tool_name"]) != "Agent" { continue }
         // Strip leading context tag blocks from the prompt field first, then apply the generic truncation. If it's all tags, fall back to the original,
         // so there's at least something to see.
         if path == "prompt", let s = v as? String {

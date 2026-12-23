@@ -65,6 +65,35 @@ final class EmitPayloadTests: XCTestCase {
         XCTAssertEqual(payload.keys.sorted(), ["agent_id", "agent_type", "session_id"])
     }
 
+    /// The response also repeats the prompt and, for foreground agents, contains the report.
+    func testForwardsOnlyTheAgentIdOfTheAgentToolsResponse() throws {
+        let payload = try emittedPayload(for: [
+            "session_id": "main", "tool_name": "Agent", "tool_input": ["description": "Review the diff"],
+            "tool_response": [
+                "status": "completed", "agentId": "agent-abc123", "description": "Review the diff",
+                "prompt": "the prompt", "outputFile": "/tmp/agent.output",
+                "content": [["type": "text", "text": "the report"]],
+            ] as [String: Any],
+        ])
+
+        XCTAssertEqual(payload.keys.sorted(), ["session_id", "tool_input", "tool_name", "tool_response.agentId"])
+        XCTAssertEqual(payload["tool_response.agentId"] as? String, "agent-abc123")
+    }
+
+    func testForwardsNothingOfOtherToolResponses() throws {
+        let otherTool = try emittedPayload(for: [
+            "tool_name": "mcp__crm__lookup", "tool_response": ["agentId": "customer data"],
+        ])
+        XCTAssertEqual(otherTool.keys.sorted(), ["tool_name"])
+    }
+
+    func testDoesNotForwardAnAgentIdThatIsNotText() throws {
+        let payload = try emittedPayload(for: [
+            "tool_name": "Agent", "tool_response": ["agentId": ["text": "the report"]],
+        ])
+        XCTAssertEqual(payload.keys.sorted(), ["tool_name"])
+    }
+
     /// `claude --agent <name>` sends the agent type for the main session too.
     func testAgentTypeWithoutAgentIdIsNotMarked() throws {
         let envelope = try emittedEnvelope(for: ["session_id": "main", "agent_type": "security-reviewer"])
