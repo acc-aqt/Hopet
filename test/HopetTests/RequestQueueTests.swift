@@ -209,6 +209,48 @@ final class RequestQueueTests: XCTestCase {
         }
     }
 
+    func testEndOfMainTurnReleasesOnlyRequestsOfTheMainAgent() throws {
+        try send(.userPrompt)
+        let permission = try askPermission("r1")
+        let agent = try askQuestion("q2", agent: "a")
+        let plan = try askPlanApproval("p3")
+
+        try send(.stop)
+        XCTAssertEqual(permission.outcome(), .handedBack)
+        XCTAssertEqual(plan.outcome(), .handedBack)
+        XCTAssertEqual(agent.outcome(), .waiting)
+        XCTAssertEqual(shownRequest, "q2")
+        XCTAssertEqual(state, .askUser)
+
+        prompter.resolveAskUser(sessionId: "main", requestId: "q2", answers: ["q2?": "Yes"])
+        XCTAssertEqual(agent.outcome(), .replied(
+            #"{"decision":"allow","requestId":"q2","schema":1,"#
+                + #""updatedInput":{"answers":{"q2?":"Yes"},"questions":[{"question":"q2?"}]}}"#
+        ))
+        XCTAssertEqual(state, .idle)
+    }
+
+    func testEndOfMainTurnStillCelebratesAfterReleasingItsRequests() throws {
+        try send(.userPrompt)
+        let hook = try askPermission("r1")
+        try send(.stop)
+        XCTAssertEqual(hook.outcome(), .handedBack)
+        XCTAssertEqual(state, .completed)
+    }
+
+    /// An interrupted turn sends no Stop, so the next prompt is the first sign that it is over.
+    func testNewPromptReleasesLeftoverRequestsOfTheMainAgent() throws {
+        try send(.userPrompt)
+        let main = try askPermission("r1")
+        let agent = try askPermission("r2", agent: "a")
+        try send(.userPrompt)
+        XCTAssertEqual(main.outcome(), .handedBack)
+        XCTAssertEqual(agent.outcome(), .waiting)
+        XCTAssertEqual(shownRequest, "r2")
+        decide("r2")
+        XCTAssertEqual(state, .responding)
+    }
+
     /// Claude sends PreToolUse for the next parallel tool call while the request is still open.
     func testStartOfAToolReleasesNothing() throws {
         try send(.userPrompt)

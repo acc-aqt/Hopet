@@ -372,13 +372,12 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 **Releasing requests.** A card must not outlive its request, or its buttons would do nothing. Releasing a request closes its held connection without a reply and takes it out of the queue. It happens on:
 
 - `post_tool_use`, `error`, `ask_user_resolved`: the tool ran, failed or was answered, so the decision was made elsewhere. This releases only requests of the agent that sent the event, including subagents, whose events are otherwise dropped (§7.4).
-- `stop_failure`: the agent's turn is over, so its own requests no longer wait for an answer.
+- `stop`, `stop_failure`: the main turn is over, so the main agent's requests no longer wait for an answer. Background subagents outlive the turn, so their requests stay and the session keeps its waiting state.
+- `user_prompt`: a new turn has started, so requests the main agent left behind belong to an earlier one. An interrupted turn sends no `Stop` hook, which makes the prompt the first sign that it is over. Subagent requests stay.
 - A disconnect of `hopet-emit`: removes only the request of that connection.
 - Removal of the session by `session_end`, `pruneStaleSiblings` or the ✕ on its bubble. Known gap: the stale session cleanup (§7.3) and the ✕ in the Overview tab remove the session without closing the connection, so `hopet-emit` keeps waiting without a card.
 
 The hooks do not say which request a tool event belongs to. When one agent runs tools in parallel, the end of one tool therefore also releases that agent's request for another. Nothing is lost: Claude shows its own prompt for it.
-
-`stop` does not release requests, so a session with an open request keeps its waiting state after the turn.
 
 ### 7.3 Timeouts and Degradation
 
