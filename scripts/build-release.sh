@@ -36,7 +36,7 @@ if [ -z "$VERSION" ]; then
     exit 1
 fi
 
-BUNDLE_ID="com.hopet.app"
+BUNDLE_ID="io.github.acc-aqt.hopet"
 APP_NAME="Hopet"
 DIST="$ROOT/dist"
 APP="$DIST/$APP_NAME.app"

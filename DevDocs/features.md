@@ -553,7 +553,7 @@ Reacting to display changes and to Low Power Mode is planned, not implemented.
 
 - A failed hook install or uninstall is shown in the Hooks tab (§3.6.4); a failed theme import is shown in the import sheet. Other errors only appear in the log
 - The Doctor in the Hooks tab covers folders, socket, `hopet-emit` and settings (§5.4); its output can be selected and copied
-- `HopetLog` writes to the macOS unified log (subsystem `com.hopet.app`, visible in Console.app) and event traces to stderr. It writes no log file. The only file in `~/.hopet/logs/` is the opt-in hook debug log described in the [README](../README.md#hook-debug-log)
+- `HopetLog` writes to the macOS unified log (subsystem `io.github.acc-aqt.hopet`, visible in Console.app) and event traces to stderr. It writes no log file. The only file in `~/.hopet/logs/` is the opt-in hook debug log described in the [README](../README.md#hook-debug-log)
 
 ### 9.3 Crash Recovery
 

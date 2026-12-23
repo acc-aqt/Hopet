@@ -567,7 +567,7 @@ The raw JSON of hook input may contain sensitive data such as the full prompt, t
 - `hopet-emit` forwards only allow-listed fields (§8.4.3). Tool output (`tool_response`) is not among them, so it never reaches the app.
 - Sessions are not persisted (§7.3).
 - The app has no log file. `HopetLog` has two outputs:
-  - `info` / `warn` / `error` go to the macOS unified log (subsystem `com.hopet.app`). They report app events such as startup, hook installation and invalid settings or themes, including file paths and error texts, but nothing from hook payloads. `debug` messages are off.
+  - `info` / `warn` / `error` go to the macOS unified log (subsystem `io.github.acc-aqt.hopet`). They report app events such as startup, hook installation and invalid settings or themes, including file paths and error texts, but nothing from hook payloads. `debug` messages are off.
   - `trace` lines go to stderr, which is visible when the app is started from a terminal. They contain the event kind, tool, state changes, decisions, the last directory name of a new session, error texts and the first 8 characters of session and request ids. Two lines go further: `stop` prints the first 32 characters of Claude's reply, and the same-directory cleanup prints the full working directory.
 
 **Exception: `hopet-emit` troubleshooting log.** `hopet-emit` writes nothing to disk by default. When the hook process environment contains `HOPET_EMIT_DEBUG=1`, it appends each outgoing envelope (which includes payload fields such as the prompt and tool input) plus terminal-detection diagnostics to `~/.hopet/logs/emit-debug.log`. The file is opened with mode 0600 and re-tightened to 0600 on every write. This is a developer opt-in set outside the app, so the app does not show that it is active.

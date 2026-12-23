@@ -6,7 +6,7 @@ public enum LogLevel: String { case debug, info, warn, error }
 /// Minimal logging: leveled messages to os.Logger, `trace` lines to stderr. Nothing is written to a file.
 /// What may be logged: architecture.md §10.3.2.
 public enum HopetLog {
-    private static let logger = Logger(subsystem: "com.hopet.app", category: "core")
+    private static let logger = Logger(subsystem: "io.github.acc-aqt.hopet", category: "core")
     public static var level: LogLevel = .info
 
     public static func debug(_ msg: @autoclosure () -> String) { emit(.debug, msg()) }
