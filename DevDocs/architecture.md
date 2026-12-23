@@ -292,7 +292,7 @@ Three fields hold a card that waits for the user. `pendingKind` picks the one to
 `StateEvent` and `EventKind` in `Sources/Hopet/Models/StateEvent.swift`; which hook sends which event is in [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks). Two optional fields control routing:
 
 - **`requestId`**: set by `hopet-emit` only for `permission_ask`. It marks a synchronous request whose connection stays open for the reply.
-- **`isSubagent`**: set when `hopet-emit` finds a subagent marker in the hook input (§7.4).
+- **`isSubagent`**: set when the hook input carries an `agent_id` (§7.4).
 
 The reverse channel (Hopet → `hopet-emit`) has exactly one message, `PermissionResponse` in the same file. Its `decision` is `allow`, `deny` or `ask`; `ask` hands the request back to Claude's own prompt. `reason` is the feedback text on a deny, and `updatedInput` carries the AskUserQuestion answers.
 
@@ -382,7 +382,7 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 
 A subagent does not get its own bubble — from the user's point of view, it is part of the main session. `EventRouter` treats an event as coming from a subagent if one of these holds:
 
-- `isSubagent` is set: `hopet-emit` found one of the subagent markers (`subagentSignals` in `Sources/hopet-emit/main.swift`) in stdin.
+- `isSubagent` is set: `hopet-emit` found an `agent_id` in stdin. The `agent_type` alone is no marker, because main sessions started with `claude --agent` send it too.
 - The session id starts with `anon-` (§6.2).
 - Another session id was seen first for the same `transcript_path`. The first one counts as the main session of that transcript.
 
@@ -485,7 +485,7 @@ The decision of "which hook maps to which event" lives in these flags inside set
 `hopet-emit` copies only allow-listed fields of the Claude hook stdin into `StateEvent.payload` and drops everything else, to reduce exposure of sensitive data (§10.3). The list is owned by `allowedKeys` in `Sources/hopet-emit/main.swift`.
 
 - String values are cut to 256 characters. Dotted entries such as `tool_input.command` are copied as separate, equally cut fields. The nested `tool_input` object is passed whole, because the permission card must not be limited to 256 characters (its own limits are in [features.md §3.4.1](./features.md#341-permissionrequest-auto-expand)) and the AskUserQuestion card needs the full question list.
-- The subagent markers are included so Hopet can reroute subagent events (§7.4).
+- `agent_id` and `agent_type` are included so Hopet can tell which agent sent an event (§7.4).
 - `assistant_message` is not in the list: `hopet-emit` adds it itself for the `Stop` hook, from stdin or from the transcript.
 
 ### 8.5 Codex Hooks (removed)

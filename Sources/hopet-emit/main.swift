@@ -91,7 +91,7 @@ guard let toolRaw = args.tool, let eventRaw = args.event else {
 
 // Must use readDataToEndOfFile to block until cc closes stdin - availableData is non-blocking
 // and returns empty Data if cc's fork+pipe hasn't finished writing the payload, so session_id downstream falls back to
-// `anon-XXXX` with an empty payload. Hopet's EventRouter drops the `anon-` prefix as a subagent,
+// `anon-XXXX` with an empty payload. Hopet's EventRouter drops events with the `anon-` prefix,
 // so the paired PostToolUse never reaches cancelPending, the permission bubble gets stuck and the pet state doesn't change.
 let stdin = FileHandle.standardInput
 let stdinData = stdin.readDataToEndOfFile()
@@ -169,8 +169,7 @@ let allowedKeys: [String] = [
     "message",
     "session_id",
     "cwd",
-    // Subagent detection fields (child contexts spawned by the Task tool).
-    // Field names differ across Claude Code versions; pass them all through and let Hopet do the detection.
+    // Agent fields. Which one marks a subagent event is decided below, see `isSubagent`.
     "parent_session_id",
     "agent_id",
     "agent_type",
@@ -433,13 +432,8 @@ let tty = ttyOfFd(STDERR_FILENO)
 let needsResponse = (eventRaw == "permission_ask")
 let requestId: String? = needsResponse ? UUID().uuidString : nil
 
-// Subagent detection: mark as subagent if any detection field has a value, so Hopet drops it.
-// Note: main agents also have transcript_path, so it can't be the sole criterion.
-let subagentSignals = ["parent_session_id", "agent_id", "subagent_id", "subagent_type", "agent_type"]
-let isSubagent = subagentSignals.contains { key in
-    if let v = stringify(value(at: key, in: hookJson)), !v.isEmpty { return true }
-    return false
-}
+// Only the agent id marks a subagent: main sessions started with `claude --agent` also send agent_type.
+let isSubagent = !(stringify(value(at: "agent_id", in: hookJson)) ?? "").isEmpty
 
 // Top-level envelope
 var envelope: [String: Any] = [
