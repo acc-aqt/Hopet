@@ -50,13 +50,13 @@ if [ "$UNIVERSAL" -eq 1 ]; then
     echo "==> swift build -c release (universal arm64 + x86_64)"
     swift build -c release --arch arm64 --arch x86_64 --product Hopet
     swift build -c release --arch arm64 --arch x86_64 --product hopet-emit
-    BUILT_DIR="$ROOT/.build/apple/Products/Release"
+    BUILT_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
 else
     HOST_ARCH="$(uname -m)"
     echo "==> swift build -c release (host arch: $HOST_ARCH)"
     swift build -c release --product Hopet
     swift build -c release --product hopet-emit
-    BUILT_DIR="$ROOT/.build/release"
+    BUILT_DIR="$(swift build -c release --show-bin-path)"
 fi
 
 if [ ! -x "$BUILT_DIR/Hopet" ] || [ ! -x "$BUILT_DIR/hopet-emit" ]; then
