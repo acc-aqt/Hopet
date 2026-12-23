@@ -22,21 +22,23 @@ public enum SessionStateMachine {
              (.permissionPrompt, .postToolUse):
             return .responding
 
-        // permission_ask: responding / thinking / toolUse / idle → permissionPrompt
-        // idle covers cold start: an idle session created on demand by handleStateEvent may receive permission_ask first
-        // (also the case when a subagent is rerouted to a main session that hasn't had user_prompt yet);
-        // without the transition the bubble expands but the pet animation stays on idle.
+        // permission_ask / ask_user: any state that is not already waiting for the user.
+        // idle covers cold start, where the request creates the session. completed and errorInterrupted
+        // cover background subagents, which can ask after their parent's turn has ended.
         case (.responding, .permissionAsk),
              (.thinking, .permissionAsk),
              (.toolUse, .permissionAsk),
-             (.idle, .permissionAsk):
+             (.idle, .permissionAsk),
+             (.completed, .permissionAsk),
+             (.errorInterrupted, .permissionAsk):
             return .permissionPrompt
 
-        // ask_user: any active state enters askUser
         case (.responding, .askUser),
              (.thinking, .askUser),
              (.toolUse, .askUser),
-             (.idle, .askUser):
+             (.idle, .askUser),
+             (.completed, .askUser),
+             (.errorInterrupted, .askUser):
             return .askUser
 
         // ask_user_resolved: askUser returns to responding

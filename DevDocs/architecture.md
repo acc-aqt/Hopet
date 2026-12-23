@@ -349,6 +349,7 @@ stateDiagram-v2
 Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook sends which event is in [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks). The transitions that are not obvious from the code:
 
 - **Leaving `idle` without a prompt** (`pre_tool_use`, `permission_ask`, `ask_user`): a cold start. A session Hopet has not seen before is created in `idle` by the first event that starts a flow (§6.5), for example after an app restart or on a host that sent no `SessionStart`. Without these transitions the bubble would expand while the pet stayed idle.
+- **`permission_ask` / `ask_user` from `completed` and `errorInterrupted`**: a background subagent can ask after its parent's turn has ended (§7.4). The open request needs the user, so it replaces both.
 - **`user_prompt` from any state**: a new prompt proves the turn is running again. It is how `errorInterrupted` clears, and the fallback when the `PostToolUse` that should end `askUser` was missed.
 - **Leaving `permissionPrompt` / `askUser` without a hook event**: a decision in the bubble or notch moves the session back to `responding` at once, because the matching `PostToolUse` may come late or never. The same happens when `hopet-emit` disconnects before the user decided, for example because Claude Code ended the hook.
 - **`stop` from `permissionPrompt` / `askUser`**: Claude can end the turn while a decision is still open, so these states must not wait for a resolution that never comes.
