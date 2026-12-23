@@ -198,7 +198,7 @@ flowchart LR
   - Drops events while the listener toggle is off
   - Drops subagent state events and processes subagent requests on the parent session (§7.4)
   - Removes dead sessions of the same directory when a session starts (`pruneStaleSiblings`, §7.3)
-  - Clears pending cards that were resolved elsewhere (`PermissionPrompter.cancelPending`, §7.2)
+  - Releases requests that were resolved elsewhere (`PermissionPrompter.releaseRequests`, §7.2)
 
 ### 5.3 Pet/ (pet and bubble rendering)
 
@@ -209,7 +209,7 @@ flowchart LR
 - `FrameAnimationView` — picks the renderer for each `FrameAnimation` case: PNG frame sequence, GIF or Codex pet sprite sheet
 - `GIFAnimationView` — decodes user theme GIFs with `ImageIO` and preserves variable frame delays
 - `InputCoordinator` — the entry point for user actions in the bubbles and the notch. It holds no state: decisions are forwarded to `PermissionPrompter`, and ✕ removes the session
-- `PermissionPrompter` — owns the pending synchronous requests (`requestId` → open connection). It puts the request on the Session so the UI can show it, encodes the user's decision as a `PermissionResponse`, writes it back, and cleans up when the request is resolved elsewhere or `hopet-emit` disconnects
+- `PermissionPrompter` — owns the pending synchronous requests (`requestId` → open connection). It appends each request to the queue of its Session so the UI can show it, encodes the user's decision as a `PermissionResponse`, writes it back, and cleans up when the request is resolved elsewhere or `hopet-emit` disconnects
 
 > There is no SpriteKit and no separate renderer or animation controller — SwiftUI + a transparent NSPanel handle all of this directly.
 
@@ -277,11 +277,15 @@ The declarations live in `Sources/Hopet/Models/`; this section explains only wha
 - **`lastActivityAt`**: time of the last event of any kind; drives the cleanup rules in §7.3. `stateSince` only changes with the state.
 - **`lastAssistantMessage`**: start of the last reply, sent with the `Stop` hook; cleared by the next prompt.
 
-Three fields hold a card that waits for the user. `pendingKind` picks the one to show:
+Two fields hold what waits for the user:
+
+- **`pendingRequests`**: the queue of open requests from all agents of the session, oldest first (§7.2). Each `PendingRequest` remembers the `agentId` that asked, nil for the main agent.
+- **`pendingQuestion`**: display-only text from the main agent's `PreToolUse` hook, shown until the structured request arrives (§8.4.2).
+
+`pendingPermission` and `pendingAskUser` are views of the first request in the queue, and `pendingKind` names the card to show:
 
 - **`pendingPermission`**: a permission request. `details` holds the labeled text blocks for the card, built from the full tool input rather than the 256-character fields (§8.4.3), because Allow approves all of it. Long previews are still cut; the rules are in [features.md §3.4.1](./features.md#341-permissionrequest-auto-expand). For `ExitPlanMode`, `plan` holds the plan markdown and the card becomes a plan approval.
 - **`pendingAskUser`**: a structured AskUserQuestion. `originalToolInputJSON` keeps the original tool input because the reply must return it with the `answers` added; Claude treats that as the tool result.
-- **`pendingQuestion`**: display-only text from the `PreToolUse` hook, shown until the structured request arrives (§8.4.2).
 
 ### 6.3 PetState
 
@@ -349,22 +353,32 @@ stateDiagram-v2
 Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook sends which event is in [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks). The transitions that are not obvious from the code:
 
 - **Leaving `idle` without a prompt** (`pre_tool_use`, `permission_ask`, `ask_user`): a cold start. A session Hopet has not seen before is created in `idle` by the first event that starts a flow (§6.5), for example after an app restart or on a host that sent no `SessionStart`. Without these transitions the bubble would expand while the pet stayed idle.
+- **`permission_ask` with an open connection**: does not go through the function. The request joins the queue, and the queue sets the state (see below).
 - **`permission_ask` / `ask_user` from `completed` and `errorInterrupted`**: a background subagent can ask after its parent's turn has ended (§7.4). The open request needs the user, so it replaces both.
 - **`user_prompt` from any state**: a new prompt proves the turn is running again. It is how `errorInterrupted` clears, and the fallback when the `PostToolUse` that should end `askUser` was missed.
-- **Leaving `permissionPrompt` / `askUser` without a hook event**: a decision in the bubble or notch moves the session back to `responding` at once, because the matching `PostToolUse` may come late or never. The same happens when `hopet-emit` disconnects before the user decided, for example because Claude Code ended the hook.
-- **`stop` from `permissionPrompt` / `askUser`**: Claude can end the turn while a decision is still open, so these states must not wait for a resolution that never comes.
+- **Leaving `permissionPrompt` / `askUser` without a hook event**: a decision in the bubble or notch ends the waiting state at once, because the matching `PostToolUse` may come late or never. The same happens when `hopet-emit` disconnects before the user decided, for example because Claude Code ended the hook.
+- **`stop` from `permissionPrompt` / `askUser`**: Claude can end the turn after announcing a question whose request never arrives, so a waiting state without an open request must not last. With open requests the queue decides (see below).
 - **`stop_failure` from any state**: an API error ends the turn whatever the session was doing.
 - **`error` changes nothing**: see the note in §7.1.
 - **`session_end` is not a transition**: `EventRouter` removes the session from the registry, which retires its bubble and re-aggregates the pet.
 - **Timer-driven changes** (`responding` → `thinking`, `completed` → `idle`) have no hook event and live in the timers, see §7.3.
 
-**Clearing pending cards.** A card must not outlive its request, or its buttons would do nothing. `PermissionPrompter.cancelPending` closes the held connection without a reply and removes the card. It runs on:
+**Request queue.** Several agents of one session can ask at the same time, so `Session.pendingRequests` keeps all open permission, plan and AskUserQuestion requests in arrival order. The bubble and the notch show the first one; answering it brings up the next.
 
-- `post_tool_use`, `error`, `ask_user_resolved`: the tool ran, failed or was answered, so the decision was made elsewhere.
-- `stop_failure`: the turn is over and nothing waits for an answer.
+- While the queue is not empty, the session shows the waiting state of its first request. `SessionRegistry.updateRequests` owns this rule.
+- Events of the main agent still count during that time, but they only move `stateBehindRequests`. That is the state the session returns to when the queue is empty.
+- A request of the main agent sets that state to `responding`: the request proves that the turn is running. A request of a subagent leaves it alone, so a session whose turn had already ended goes back to rest instead of looking busy. `completed` becomes `idle`, because the celebration belongs to the end of the turn.
+
+**Releasing requests.** A card must not outlive its request, or its buttons would do nothing. Releasing a request closes its held connection without a reply and takes it out of the queue. It happens on:
+
+- `post_tool_use`, `error`, `ask_user_resolved`: the tool ran, failed or was answered, so the decision was made elsewhere. This releases only requests of the agent that sent the event, including subagents, whose events are otherwise dropped (§7.4).
+- `stop_failure`: the agent's turn is over, so its own requests no longer wait for an answer.
+- A disconnect of `hopet-emit`: removes only the request of that connection.
 - Removal of the session by `session_end`, `pruneStaleSiblings` or the ✕ on its bubble. Known gap: the stale session cleanup (§7.3) and the ✕ in the Overview tab remove the session without closing the connection, so `hopet-emit` keeps waiting without a card.
 
-`stop` moves the state to `completed` but does not clear a pending card.
+The hooks do not say which request a tool event belongs to. When one agent runs tools in parallel, the end of one tool therefore also releases that agent's request for another. Nothing is lost: Claude shows its own prompt for it.
+
+`stop` does not release requests, so a session with an open request keeps its waiting state after the turn.
 
 ### 7.3 Timeouts and Degradation
 
@@ -383,8 +397,8 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 
 A subagent does not get its own bubble — from the user's point of view, it is part of its session. Claude Code sends subagent events with the parent's session id and adds an `agent_id` and `agent_type`. Only the `agent_id` marks a subagent: `hopet-emit` turns it into `isSubagent`, and `EventRouter` looks at nothing else. The `agent_type` alone is no marker, because main sessions started with `claude --agent` send it too.
 
-- **State events** from a subagent are dropped, so the main bubble does not flicker with the subagent's tool calls. They create no session.
-- **Requests** (permission, AskUserQuestion) must reach the user, so they are processed on the parent session like its own: the session enters `permissionPrompt` / `askUser` and the card attaches to its bubble. The one difference is that the session keeps its directory, because a subagent can run in its own worktree.
+- **State events** from a subagent are dropped, so the main bubble does not flicker with the subagent's tool calls. They create no session. Their only effect is to release the subagent's own requests (§7.2).
+- **Requests** (permission, AskUserQuestion) must reach the user, so they are processed on the parent session like its own: they join its queue (§7.2), the session enters `permissionPrompt` / `askUser` and the card attaches to its bubble. The session keeps its directory, because a subagent can run in its own worktree.
 
 A request never waits unseen:
 

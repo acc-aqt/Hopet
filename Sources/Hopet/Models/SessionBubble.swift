@@ -39,4 +39,9 @@ public struct SessionBubble: Identifiable, Sendable {
         self.pendingAskUser = pendingAskUser
         self.pendingPermission = pendingPermission
     }
+
+    /// Identity of the shown request card; nil when no request is open.
+    public var requestId: String? {
+        pendingPermission?.requestId ?? pendingAskUser?.requestId
+    }
 }

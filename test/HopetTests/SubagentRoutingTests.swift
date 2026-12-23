@@ -213,6 +213,7 @@ final class SubagentRoutingTests: XCTestCase {
     }
 
     func testAnswerReplyKeepsOriginalInput() throws {
+        try send(.userPrompt)
         let hook = try sendQuestion()
 
         prompter.resolveAskUser(sessionId: "main", requestId: "r1", answers: ["Which one?": "The first"])
@@ -225,6 +226,8 @@ final class SubagentRoutingTests: XCTestCase {
     }
 
     func testDisconnectRemovesCard() async throws {
+        try send(.userPrompt, "s1")
+        try send(.userPrompt, "s2")
         let permission = try sendPermission("s1", requestId: "r1")
         let question = try sendQuestion("s2", requestId: "r2")
 

@@ -78,6 +78,38 @@ public struct PendingAskUser: Codable, Sendable, Hashable {
     }
 }
 
+/// An open synchronous request in a session's queue, together with the agent that asked.
+public struct PendingRequest: Codable, Sendable, Hashable {
+    public enum Content: Codable, Sendable, Hashable {
+        case permission(PendingPermission)
+        case askUser(PendingAskUser)
+    }
+
+    public let content: Content
+    /// nil for the main agent.
+    public let agentId: String?
+
+    public init(content: Content, agentId: String? = nil) {
+        self.content = content
+        self.agentId = agentId
+    }
+
+    public var requestId: String {
+        switch content {
+        case let .permission(permission): return permission.requestId
+        case let .askUser(question): return question.requestId
+        }
+    }
+
+    /// The state a session shows while this request is the current one.
+    public var waitingState: PetState {
+        switch content {
+        case .permission: return .permissionPrompt
+        case .askUser: return .askUser
+        }
+    }
+}
+
 /// The kind of "waiting for user" card a session currently carries.
 /// Determines bubble height estimation and the equality used by scrollToFocus - permission and planApproval
 /// are separate because their expanded heights differ by nearly 200pt and can't be merged into one kind.
@@ -111,10 +143,11 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
     /// Current AskUserQuestion prompt text (set via PreToolUse, fire-and-forget, display only).
     /// When `pendingAskUser` also exists, the bubble prefers the structured `pendingAskUser` for rendering and allows answering directly.
     public var pendingQuestion: String?
-    /// Structured pending AskUserQuestion item (set via PermissionRequest; carries a requestId so answers can be written back synchronously).
-    public var pendingAskUser: PendingAskUser?
-    /// Current pending PermissionRequest decision; cleared after the user clicks Allow/Deny in the bubble.
-    public var pendingPermission: PendingPermission?
+    /// Open permission, plan and AskUserQuestion requests of all agents, oldest first. The first one is shown.
+    /// Changed only through `SessionRegistry.updateRequests`, which keeps `currentState` in step.
+    public internal(set) var pendingRequests: [PendingRequest] = []
+    /// What the main agent is doing while open requests keep `currentState` on a waiting state; nil without open requests.
+    public internal(set) var stateBehindRequests: PetState?
 
     public init(
         id: String,
@@ -130,9 +163,7 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
         lastActivityAt: Date = Date(),
         lastPromptSnippet: String? = nil,
         lastAssistantMessage: String? = nil,
-        pendingQuestion: String? = nil,
-        pendingAskUser: PendingAskUser? = nil,
-        pendingPermission: PendingPermission? = nil
+        pendingQuestion: String? = nil
     ) {
         self.id = id
         self.tool = tool
@@ -148,8 +179,6 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
         self.lastPromptSnippet = lastPromptSnippet
         self.lastAssistantMessage = lastAssistantMessage
         self.pendingQuestion = pendingQuestion
-        self.pendingAskUser = pendingAskUser
-        self.pendingPermission = pendingPermission
     }
 
     /// Last path component of cwd, derived from cwd (refreshed when cwd changes).
@@ -157,7 +186,22 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
         URL(fileURLWithPath: cwd).lastPathComponent
     }
 
-    /// Current pending kind, resolved by PetStageView priority (permission > askUser > legacyQuestion).
+    /// The shown request, if it is a permission or plan approval.
+    public var pendingPermission: PendingPermission? {
+        guard case let .permission(permission) = pendingRequests.first?.content else { return nil }
+        return permission
+    }
+
+    /// The shown request, if it is an AskUserQuestion.
+    public var pendingAskUser: PendingAskUser? {
+        guard case let .askUser(question) = pendingRequests.first?.content else { return nil }
+        return question
+    }
+
+    /// The state the main agent's events act on.
+    public var mainAgentState: PetState { stateBehindRequests ?? currentState }
+
+    /// Current pending kind: the shown request, otherwise the legacy question.
     /// The order matches SessionBubbleView's card selection.
     public var pendingKind: SessionPendingKind? {
         if let pp = pendingPermission { return pp.isPlanApproval ? .planApproval : .permission }

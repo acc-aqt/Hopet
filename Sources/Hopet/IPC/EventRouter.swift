@@ -31,6 +31,21 @@ public final class EventRouter {
         return nil
     }
 
+    /// Signals that an external party (terminal UI / Claude itself) has handled the agent's open requests:
+    /// - postToolUse: the tool for the last PermissionRequest actually ran (user allowed in the terminal).
+    /// - error: the tool failed (including the user denying / cancelling in the terminal).
+    /// - stopFailure: an API error ended the agent's turn, so it isn't waiting for an answer anymore.
+    /// - askUserResolved: AskUserQuestion has been answered (on either side).
+    /// Subagent events are otherwise dropped, but they release the subagent's own requests.
+    private func releaseSettledRequests(_ event: StateEvent) {
+        switch event.event {
+        case .postToolUse, .error, .stopFailure, .askUserResolved:
+            permissionPrompter.releaseRequests(sessionId: event.sessionId, agentId: event.agentId)
+        default:
+            break
+        }
+    }
+
     /// Feeds a StateEvent directly.
     public func handle(_ event: StateEvent) {
         let sid = event.sessionId.hopetShortId
@@ -41,6 +56,7 @@ public final class EventRouter {
             HopetLog.trace("skip", "reason=listener-off sid=\(sid) evt=\(evt) tool=\(event.tool.rawValue)")
             return
         }
+        releaseSettledRequests(event)
         if let reason = dropReason(event) {
             HopetLog.trace("skip", "reason=\(reason) sid=\(sid) evt=\(evt) tool=\(event.tool.rawValue)")
             return
@@ -216,7 +232,7 @@ public final class EventRouter {
                 // New turn: clear the previous turn's assistant ending so the "thinking" context
                 // doesn't still show an irrelevant reply from minutes ago.
                 s.lastAssistantMessage = nil
-            case .askUser:
+            case .askUser where !event.isSyncRequest:
                 let q = event.stringValue(forKey: "tool_input.question")
                        ?? event.stringValue(forKey: "message")
                        ?? "Claude is waiting for your answer"
@@ -236,21 +252,9 @@ public final class EventRouter {
             }
         }
 
-        // Signals that an external party (terminal UI / Claude itself) has handled the pending decision:
-        // - postToolUse: the tool for the last PermissionRequest actually ran (user allowed in the terminal).
-        // - error: the tool failed (including the user denying / cancelling in the terminal).
-        // - stopFailure: an API error ended the turn, so nothing is waiting for an answer anymore.
-        // - askUserResolved: AskUserQuestion has been answered (on either side).
-        // In all of these cases clear the pending decision from the bubble so it doesn't linger as a "fake-alive" button.
-        switch event.event {
-        case .postToolUse, .error, .stopFailure, .askUserResolved:
-            permissionPrompter.cancelPending(sessionId: event.sessionId)
-        default:
-            break
-        }
-
-        if let next = SessionStateMachine.nextState(
-            from: registry.session(event.sessionId)?.currentState ?? .idle,
+        // The queue decides the state for a request that waits for a reply, see SessionRegistry.updateRequests.
+        if !event.isSyncRequest, let next = SessionStateMachine.nextState(
+            from: registry.session(event.sessionId)?.mainAgentState ?? .idle,
             event: event.event
         ) {
             registry.transition(sessionId: event.sessionId, to: next, at: event.timestamp)
