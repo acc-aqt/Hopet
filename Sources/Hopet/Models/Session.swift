@@ -135,7 +135,7 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
     public let startedAt: Date
     public var currentState: PetState
     public var stateSince: Date
-    /// Timestamp of the last event of any kind; used for stale session cleanup (hosts like the VS Code extension that never send session_end).
+    /// Timestamp of the last event of any kind or change of the request queue; used for stale session cleanup (hosts like the VS Code extension that never send session_end).
     public var lastActivityAt: Date
     public var lastPromptSnippet: String?
     /// Opening of the reply written when Claude finished the previous turn (Stop hook), truncated to 120 characters.

@@ -26,6 +26,8 @@ final class RequestQueueTests: XCTestCase {
     @discardableResult
     private func send(
         _ kind: EventKind,
+        session: String = "main",
+        at timestamp: Date = Date(),
         agent: String? = nil,
         agentType: String? = "Explore",
         requestId: String? = nil,
@@ -34,10 +36,10 @@ final class RequestQueueTests: XCTestCase {
         var payload = payload
         var envelope: [String: Any] = [
             "schema": 1,
-            "sessionId": "main",
+            "sessionId": session,
             "tool": "claude-code",
             "event": kind.rawValue,
-            "timestamp": ISO8601DateFormatter().string(from: Date()),
+            "timestamp": ISO8601DateFormatter().string(from: timestamp),
             "cwd": "/tmp/project",
         ]
         if let agent {
@@ -315,6 +317,42 @@ final class RequestQueueTests: XCTestCase {
         XCTAssertEqual(hooks.map { $0.outcome() }, [.handedBack, .handedBack])
         XCTAssertNil(shownRequest)
         XCTAssertEqual(state, .idle)
+    }
+
+    // MARK: - Dead session cleanup
+
+    func testStaleCleanupSkipsSessionsWithAnOpenRequest() async throws {
+        let longAgo = Date(timeIntervalSinceNow: -700)
+        try send(.userPrompt)
+        let hook = try askPermission("r1")
+        try send(.preToolUse, at: longAgo)
+        try send(.userPrompt, session: "stale", at: longAgo)
+
+        let timer = CompletedDecayTimer(registry: registry)
+        timer.start()
+        defer { timer.stop() }
+        try await waitUntil { self.registry.session("stale") == nil }
+        XCTAssertEqual(hook.outcome(), .waiting)
+        XCTAssertEqual(shownRequest, "r1")
+
+        // The answer is activity: Claude goes on, so the session must not vanish at the next scan.
+        decide("r1")
+        try send(.userPrompt, session: "stale", at: longAgo)
+        try await waitUntil { self.registry.session("stale") == nil }
+        XCTAssertEqual(state, .toolUse)
+    }
+
+    func testNewSessionInTheSameDirectoryKeepsSiblingsWithAnOpenRequest() throws {
+        let longAgo = Date(timeIntervalSinceNow: -100)
+        try send(.userPrompt)
+        let hook = try askPermission("r1")
+        try send(.preToolUse, at: longAgo)
+        try send(.userPrompt, session: "stale", at: longAgo)
+
+        try send(.sessionStart, session: "new")
+        XCTAssertNil(registry.session("stale"))
+        XCTAssertEqual(hook.outcome(), .waiting)
+        XCTAssertEqual(shownRequest, "r1")
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {

@@ -62,6 +62,8 @@ public final class SessionRegistry: ObservableObject {
         patch(sessionId) {
             $0.pendingRequests = requests
             $0.stateBehindRequests = requests.isEmpty ? nil : mainAgentState
+            // Without this, a session answered after a long wait would be cleaned up as stale at once.
+            $0.lastActivityAt = Date()
         }
         // The celebration belongs to the end of the turn, not to a request answered afterwards.
         let restingState = mainAgentState == .completed ? .idle : mainAgentState

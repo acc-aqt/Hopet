@@ -38,7 +38,9 @@ public final class CompletedDecayTimer {
             }
 
             // No events for a long time → remove (based on lastActivityAt, no longer stateSince).
-            if now.timeIntervalSince(session.lastActivityAt) >= staleThreshold {
+            // An open request means Claude is waiting for the user, however long that takes.
+            if session.pendingRequests.isEmpty,
+               now.timeIntervalSince(session.lastActivityAt) >= staleThreshold {
                 registry.remove(id)
             }
         }

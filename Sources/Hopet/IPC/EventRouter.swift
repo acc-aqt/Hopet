@@ -165,7 +165,7 @@ public final class EventRouter {
     private func pruneStaleSiblings(of new: Session) {
         let now = Date()
         let victims = registry.activeSessions(of: new.tool).filter { other in
-            guard other.id != new.id, other.cwd == new.cwd else { return false }
+            guard other.id != new.id, other.cwd == new.cwd, other.pendingRequests.isEmpty else { return false }
             return now.timeIntervalSince(other.lastActivityAt) > Self.stalenessThreshold
         }
         for v in victims {
