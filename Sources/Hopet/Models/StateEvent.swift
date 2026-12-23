@@ -112,6 +112,11 @@ extension StateEvent {
         anyValue(forKey: key) as? String
     }
 
+    /// The subagent that sent the event; nil for the main agent.
+    public var agentId: String? {
+        isSubagent == true ? stringValue(forKey: "agent_id") : nil
+    }
+
     /// The hook connection stays open for a decision, see `requestId`.
     public var isSyncRequest: Bool {
         (event == .permissionAsk || event == .askUser) && requestId?.isEmpty == false

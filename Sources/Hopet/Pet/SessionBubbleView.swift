@@ -72,6 +72,7 @@ public struct SessionBubbleView: View {
     public var body: some View {
         ZStack {
             cardBody
+                .id(bubble.requestId)
 
             // Burst particle layer: 8-bit style uses squares instead of circles, hard-edged strokes, no blur.
             ForEach(popParticles) { p in
@@ -85,13 +86,20 @@ public struct SessionBubbleView: View {
             }
             .allowsHitTesting(false)
         }
+        // The next request in the queue reuses this view, so nothing entered for the previous one may stay.
+        .onChange(of: bubble.requestId) { _, _ in
+            elicitationAnswers = [:]
+            elicitationSelected = [:]
+            elicitationIndex = 0
+            planFeedback = ""
+        }
     }
 
     /// Feedback animation when a decision button is pressed: scatter particles first, then call the closure to write back the decision.
-    /// Once `pendingPermission` / `pendingAskUser` is resolved the protocol layer clears the field,
-    /// and the view naturally re-renders back to the default card (there is no longer a "small bubble shrinks back" behavior).
+    /// Once the request is resolved it leaves the queue, and the view re-renders with the next request or the default card.
     private func popThen(_ action: @escaping () -> Void) {
-        guard popParticles.isEmpty else { return }  // Debounce: ignore repeat triggers during the animation
+        // Ignore repeat triggers during the animation: a double-click must not also decide the next request in the queue.
+        guard popParticles.isEmpty else { return }
         let count = 10
         popParticles = (0..<count).map { i in
             PopParticle(
@@ -195,6 +203,17 @@ public struct SessionBubbleView: View {
         .help("Dismiss this bubble (if the session is still active, it will reappear on the next state change)")
     }
 
+    /// Queue position and requesting subagent, on every card that answers a request.
+    @ViewBuilder
+    private var requestCaption: some View {
+        if let caption = bubble.requestCaption {
+            Text(caption)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
     /// Permission request card (triggered by the PermissionRequest hook).
     private var permissionCard: some View {
         let pp = bubble.pendingPermission!
@@ -214,9 +233,12 @@ public struct SessionBubbleView: View {
             }
 
             // Main title
-            Text("\(bubble.tool.displayName) wants to run this action")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(bubble.tool.displayName) wants to run this action")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                requestCaption
+            }
 
             // Details: never line-limited, since Allow approves the whole input; long input scrolls inside a capped block.
             if !pp.details.isEmpty {
@@ -267,9 +289,12 @@ public struct SessionBubbleView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Approve this plan?")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Approve this plan?")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    requestCaption
+                }
                 Spacer()
                 handoffXButton { popThen { onResolvePermission("ask", nil) } }
             }
@@ -352,7 +377,6 @@ public struct SessionBubbleView: View {
     private func submitPlanFeedback() {
         let trimmed = planFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        planFeedback = ""
         popThen { onResolvePermission("deny", trimmed) }
     }
 
@@ -390,6 +414,7 @@ public struct SessionBubbleView: View {
                     popThen { onResolveAskUser([:], true) }
                 }
             }
+            requestCaption
 
             if let q = current {
                 Text(q.question)
@@ -512,9 +537,6 @@ public struct SessionBubbleView: View {
         let trimmed = elicitationAnswers.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.value.isEmpty }
         popThen { onResolveAskUser(trimmed, false) }
-        elicitationAnswers.removeAll()
-        elicitationSelected.removeAll()
-        elicitationIndex = 0
     }
 
     private func toggleSelection(question: String, option: String) {

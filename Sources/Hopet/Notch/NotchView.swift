@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Semantic source for the Dynamic Island's expanded content. Any non-nil value triggers expansion; priority matches SessionBubbleView:
 /// permission/planApproval > askUser > completed. All decisions derive from registry state;
-/// there is no separate state machine: once PermissionPrompter clears pendingPermission, the reason disappears,
+/// there is no separate state machine: once PermissionPrompter empties the request queue, the reason disappears,
 /// SwiftUI recomputes, and the Dynamic Island returns to collapsed.
 public enum ExpandReason: Equatable {
     case permission(Session, PendingPermission)
@@ -57,7 +57,9 @@ public struct NotchView: View {
     @State private var manualExpanded = false
     @State private var hoverCollapsed = false
     @State private var userCollapsedReasonIdentity: String? = nil
+    @State private var lastDecisionAt: Date = .distantPast
 
+    private static let decisionDebounce: TimeInterval = 0.6
     private let expandedControlInset: CGFloat = 28
 
     public init(
@@ -278,6 +280,13 @@ public struct NotchView: View {
 
     // MARK: - Expanded
 
+    /// The next request replaces the card in place, so a double-click must not decide that one too.
+    private func decideOnce(_ action: () -> Void) {
+        guard Date().timeIntervalSince(lastDecisionAt) > Self.decisionDebounce else { return }
+        lastDecisionAt = Date()
+        action()
+    }
+
     @ViewBuilder
     private func expandedContent(_ r: ExpandReason) -> some View {
         switch r {
@@ -286,25 +295,28 @@ public struct NotchView: View {
                 session: session,
                 pending: pp,
                 onResolve: { decision, reason in
-                    onResolvePermission(session.id, pp.requestId, decision, reason)
+                    decideOnce { onResolvePermission(session.id, pp.requestId, decision, reason) }
                 }
             )
+            .id(pp.requestId)
         case let .planApproval(session, pp):
             NotchPlanApprovalCard(
                 session: session,
                 pending: pp,
                 onResolve: { decision, reason in
-                    onResolvePermission(session.id, pp.requestId, decision, reason)
+                    decideOnce { onResolvePermission(session.id, pp.requestId, decision, reason) }
                 }
             )
+            .id(pp.requestId)
         case let .askUser(session, ask):
             NotchAskUserCard(
                 session: session,
                 pending: ask,
                 onSubmit: { answers, cancel in
-                    onResolveAskUser(session.id, ask.requestId, answers, cancel)
+                    decideOnce { onResolveAskUser(session.id, ask.requestId, answers, cancel) }
                 }
             )
+            .id(ask.requestId)
         case let .completed(session):
             NotchCompletedSummaryCard(
                 session: session

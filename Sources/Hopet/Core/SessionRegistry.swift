@@ -46,8 +46,37 @@ public final class SessionRegistry: ObservableObject {
         mutations.send(.removed(sessionId: sessionId, tool: s.tool))
     }
 
-    /// Single point for state transitions. Broadcasts stateChanged.
+    /// Single point for state transitions. While requests are open the session keeps its waiting state,
+    /// and `newState` shows once the queue is empty.
     public func transition(sessionId: String, to newState: PetState, at timestamp: Date = Date()) {
+        guard let s = sessions[sessionId] else { return }
+        if s.pendingRequests.isEmpty {
+            show(newState, sessionId: sessionId, at: timestamp)
+        } else {
+            patch(sessionId) { $0.stateBehindRequests = newState }
+        }
+    }
+
+    /// Changes the request queue and shows the waiting state of its first request.
+    /// An emptied queue returns the session to the main agent's state; see architecture.md §7.2.
+    public func updateRequests(_ sessionId: String, _ mutate: (inout [PendingRequest]) -> Void) {
+        guard let s = sessions[sessionId] else { return }
+        var requests = s.pendingRequests
+        mutate(&requests)
+        guard requests != s.pendingRequests else { return }
+
+        let mainAgentState = s.mainAgentState
+        patch(sessionId) {
+            $0.pendingRequests = requests
+            $0.stateBehindRequests = requests.isEmpty ? nil : mainAgentState
+        }
+        // The celebration belongs to the end of the turn, not to a request answered afterwards.
+        let restingState = mainAgentState == .completed ? .idle : mainAgentState
+        show(requests.first?.waitingState ?? restingState, sessionId: sessionId, at: Date())
+    }
+
+    /// Broadcasts stateChanged.
+    private func show(_ newState: PetState, sessionId: String, at timestamp: Date) {
         guard var s = sessions[sessionId] else { return }
         let old = s.currentState
         guard old != newState else { return }

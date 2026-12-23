@@ -331,6 +331,7 @@ public struct PetStageView: View {
             pendingQuestion: session.pendingQuestion,
             pendingAskUser: session.pendingAskUser,
             pendingPermission: session.pendingPermission,
+            requestCaption: session.requestCaption,
             subagents: session.listedSubagents,
             isSubagentListExpanded: isSubagentListExpanded
         )
