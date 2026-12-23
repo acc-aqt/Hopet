@@ -205,7 +205,6 @@ public final class SceneRouter {
         for s in victims {
             HopetLog.trace("listener-mute",
                 "remove sid=\(s.id.hopetShortId) tool=\(s.tool.rawValue) state=\(s.currentState.rawValue)")
-            permissionPrompter.cancelPending(sessionId: s.id)
             registry.remove(s.id)
         }
     }

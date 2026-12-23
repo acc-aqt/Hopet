@@ -68,10 +68,6 @@ public final class EventRouter {
         case .sessionStart:
             handleSessionStart(event)
         case .sessionEnd:
-            // Session ended normally but still has pendingPermission / pendingAskUser:
-            // the user closed Claude directly in the terminal, so PostToolUse / askUserResolved never arrive;
-            // without an explicit cancel the pending reply closure stays in the table forever, effectively leaking the socket fd.
-            permissionPrompter.cancelPending(sessionId: event.sessionId)
             registry.remove(event.sessionId)
         default:
             handleStateEvent(event)
@@ -176,7 +172,6 @@ public final class EventRouter {
             let host = v.terminalTty.map { "tty=\($0)" } ?? "ide-embedded"
             let idle = Int(now.timeIntervalSince(v.lastActivityAt))
             HopetLog.trace("autoprune", "remove stale peer sid=\(v.id.hopetShortId) cwd=\(new.cwd) state=\(v.currentState.rawValue) idle=\(idle)s host=\(host) (replaced by sid=\(new.id.hopetShortId))")
-            permissionPrompter.cancelPending(sessionId: v.id)
             registry.remove(v.id)
         }
     }

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 
 /// Handles the two synchronously suspended hook reply paths:
@@ -15,10 +16,20 @@ import Foundation
 @MainActor
 public final class PermissionPrompter {
     private unowned let registry: SessionRegistry
-    private var pending: [String: @Sendable (Data?) -> Void] = [:]
+    private struct OpenReply {
+        let sessionId: String
+        let send: @Sendable (Data?) -> Void
+    }
+    private var pending: [String: OpenReply] = [:]
+    private var removals: AnyCancellable?
 
     public init(registry: SessionRegistry) {
         self.registry = registry
+        // Every removal goes through the registry, so no caller has to hand the requests back itself.
+        removals = registry.mutations.sink { [weak self] mutation in
+            guard case let .removed(sessionId, _) = mutation else { return }
+            self?.handBackRequests(ofRemovedSession: sessionId)
+        }
     }
 
     // MARK: - Permission (regular tool calls)
@@ -60,7 +71,7 @@ public final class PermissionPrompter {
             agentId: event.agentId,
             agentType: event.stringValue(forKey: "agent_type")
         )
-        pending[request.requestId] = { data in channel.reply(data) }
+        pending[request.requestId] = OpenReply(sessionId: event.sessionId) { data in channel.reply(data) }
         registry.updateRequests(event.sessionId) { $0.append(request) }
         // Its own request proves that the main agent's turn is running, and the turn goes on after the decision.
         if request.agentId == nil {
@@ -112,7 +123,7 @@ public final class PermissionPrompter {
         }
         HopetLog.trace("resolve", "sid=\(sid) reqId=\(rid) decision=\(decision)")
         let payload = PermissionResponse(requestId: requestId, decision: decision, reason: reason)
-        reply(encodeResponse(payload))
+        reply.send(encodeResponse(payload))
 
         // Don't wait for Claude's PostToolUse to move on: it may come late or never.
         removeRequest(requestId, sessionId: sessionId)
@@ -168,7 +179,7 @@ public final class PermissionPrompter {
             response = PermissionResponse(requestId: requestId, decision: "deny", reason: "Stale request")
         }
 
-        reply(encodeResponse(response))
+        reply.send(encodeResponse(response))
 
         // Don't wait for the ask_user_resolved frame of Claude's PostToolUse: it may come late or never.
         removeRequest(requestId, sessionId: sessionId)
@@ -179,28 +190,27 @@ public final class PermissionPrompter {
     /// Called by EventRouter when an agent's event shows that its requests were settled elsewhere (terminal UI / Claude itself).
     /// Requests of other agents stay open. `agentId` is nil for the main agent.
     public func releaseRequests(sessionId: String, agentId: String?) {
-        handBack(sessionId: sessionId) { $0.agentId == agentId }
+        let released = registry.session(sessionId)?.pendingRequests.filter { $0.agentId == agentId } ?? []
+        for request in released { handBack(request.requestId) }
+        registry.updateRequests(sessionId) { $0.removeAll { $0.agentId == agentId } }
         if agentId == nil {
             registry.patch(sessionId) { $0.pendingQuestion = nil }
         }
     }
 
-    /// Called before a session is removed: hands every open request back.
-    public func cancelPending(sessionId: String) {
-        handBack(sessionId: sessionId) { _ in true }
-        registry.patch(sessionId) { $0.pendingQuestion = nil }
+    private func handBackRequests(ofRemovedSession sessionId: String) {
+        for (requestId, reply) in pending where reply.sessionId == sessionId {
+            handBack(requestId)
+        }
     }
 
     /// Calling reply(nil) makes SocketServer close the fd, which both frees resources and lets hopet-emit's
     /// blocking read hit EOF, output `{}` and exit.
-    private func handBack(sessionId: String, where matches: (PendingRequest) -> Bool) {
-        let released = registry.session(sessionId)?.pendingRequests.filter(matches) ?? []
-        for request in released {
-            HopetLog.trace("auto-cancel",
-                "sid=\(sessionId.hopetShortId) reqId=\(request.requestId.hopetShortId) (resolved externally)")
-            pending.removeValue(forKey: request.requestId)?(nil)
-        }
-        registry.updateRequests(sessionId) { $0.removeAll(where: matches) }
+    private func handBack(_ requestId: String) {
+        guard let reply = pending.removeValue(forKey: requestId) else { return }
+        HopetLog.trace("auto-cancel",
+            "sid=\(reply.sessionId.hopetShortId) reqId=\(requestId.hopetShortId) (handed back)")
+        reply.send(nil)
     }
 
     // MARK: - Helpers

@@ -375,7 +375,7 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 - `stop`, `stop_failure`: the main turn is over, so the main agent's requests no longer wait for an answer. Background subagents outlive the turn, so their requests stay and the session keeps its waiting state.
 - `user_prompt`: a new turn has started, so requests the main agent left behind belong to an earlier one. An interrupted turn sends no `Stop` hook, which makes the prompt the first sign that it is over. Subagent requests stay.
 - A disconnect of `hopet-emit`: removes only the request of that connection.
-- Removal of the session by `session_end`, `pruneStaleSiblings` or the ✕ on its bubble. Known gap: the stale session cleanup (§7.3) and the ✕ in the Overview tab remove the session without closing the connection, so `hopet-emit` keeps waiting without a card.
+- Removal of the session, whatever the reason: all its requests are released. `PermissionPrompter` listens to the registry's `.removed` broadcast, so code that removes a session does not have to think of its requests. A `session_start` for a known session, for example after a resume, replaces that session and counts as a removal.
 
 The hooks do not say which request a tool event belongs to. When one agent runs tools in parallel, the end of one tool therefore also releases that agent's request for another. Nothing is lost: Claude shows its own prompt for it.
 

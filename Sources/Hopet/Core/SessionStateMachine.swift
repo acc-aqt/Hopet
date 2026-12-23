@@ -47,7 +47,7 @@ public enum SessionStateMachine {
 
         // .error comes from PostToolUseFailure, which covers routine non-zero exit codes from grep / head / ls,
         // so it doesn't map to .errorInterrupted - otherwise users would see the seal turn red in every normal session. EventRouter
-        // still uses .error to call cancelPending and clear pending bubbles, but the state machine doesn't transition.
+        // still uses .error to release the agent's open requests, but the state machine doesn't transition.
 
         // stop_failure: an API error (rate limit, auth, billing) ended the turn, so the session failed whatever it was doing
         case (_, .stopFailure):

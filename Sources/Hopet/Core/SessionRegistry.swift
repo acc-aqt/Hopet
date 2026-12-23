@@ -24,19 +24,15 @@ public final class SessionRegistry: ObservableObject {
 
     // MARK: - Mutations
 
-    @discardableResult
-    public func upsert(_ session: Session) -> Bool {
-        let isNew = sessions[session.id] == nil
+    /// Replacing a session removes the old one first, so that its open requests are handed back.
+    public func upsert(_ session: Session) {
+        remove(session.id)
         sessions[session.id] = session
-        if isNew {
-            HopetLog.trace("reg+", "added sid=\(session.id.hopetShortId) tool=\(session.tool.rawValue) cwd=\(session.cwdLastComponent)")
-            mutations.send(.added(sessionId: session.id, tool: session.tool))
-        } else {
-            mutations.send(.fieldsUpdated(sessionId: session.id))
-        }
-        return isNew
+        HopetLog.trace("reg+", "added sid=\(session.id.hopetShortId) tool=\(session.tool.rawValue) cwd=\(session.cwdLastComponent)")
+        mutations.send(.added(sessionId: session.id, tool: session.tool))
     }
 
+    /// `PermissionPrompter` answers the broadcast by handing the session's open requests back to Claude.
     public func remove(_ sessionId: String) {
         guard let s = sessions.removeValue(forKey: sessionId) else { return }
         HopetLog.trace("reg-", "removed sid=\(sessionId.hopetShortId) tool=\(s.tool.rawValue)")

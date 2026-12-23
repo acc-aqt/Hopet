@@ -92,7 +92,7 @@ guard let toolRaw = args.tool, let eventRaw = args.event else {
 // Must use readDataToEndOfFile to block until cc closes stdin - availableData is non-blocking
 // and returns empty Data if cc's fork+pipe hasn't finished writing the payload, so session_id downstream falls back to
 // `anon-XXXX` with an empty payload. Hopet's EventRouter drops events with the `anon-` prefix,
-// so the paired PostToolUse never reaches cancelPending, the permission bubble gets stuck and the pet state doesn't change.
+// so the paired PostToolUse releases nothing, the permission bubble gets stuck and the pet state doesn't change.
 let stdin = FileHandle.standardInput
 let stdinData = stdin.readDataToEndOfFile()
 var hookJson: [String: Any]

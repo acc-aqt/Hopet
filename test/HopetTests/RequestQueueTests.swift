@@ -280,6 +280,43 @@ final class RequestQueueTests: XCTestCase {
         XCTAssertEqual(third.outcome(), .waiting)
     }
 
+    // MARK: - Session removal
+
+    func testEveryRemovalOfASessionHandsBackAllItsRequests() throws {
+        let dismissal = InputCoordinator(registry: registry, permissionPrompter: prompter)
+        let removals: [(String, () throws -> Void)] = [
+            ("session end", { try self.send(.sessionEnd) }),
+            ("bubble dismissal", { dismissal.dismissSession("main") }),
+            ("session list, stale cleanup", { self.registry.remove("main") }),
+        ]
+        for (name, removeSession) in removals {
+            try send(.userPrompt)
+            let hooks = try [askPermission("r1"), askQuestion("q2", agent: "a"), askPlanApproval("p3", agent: "b")]
+            try removeSession()
+            XCTAssertNil(session, name)
+            XCTAssertEqual(hooks.map { $0.outcome() }, [.handedBack, .handedBack, .handedBack], name)
+        }
+    }
+
+    func testRemovalLeavesRequestsOfOtherSessionsOpen() throws {
+        try send(.userPrompt)
+        let hook = try askPermission("r1")
+        registry.upsert(Session(id: "other", tool: .claudeCode, cwd: "/tmp/other"))
+        registry.remove("other")
+        XCTAssertEqual(hook.outcome(), .waiting)
+        XCTAssertEqual(shownRequest, "r1")
+    }
+
+    /// Claude Code sends SessionStart again for a session that is resumed or compacted.
+    func testRestartedSessionHandsBackRequestsOfItsPredecessor() throws {
+        try send(.userPrompt)
+        let hooks = try [askPermission("r1"), askQuestion("q2", agent: "a")]
+        try send(.sessionStart)
+        XCTAssertEqual(hooks.map { $0.outcome() }, [.handedBack, .handedBack])
+        XCTAssertNil(shownRequest)
+        XCTAssertEqual(state, .idle)
+    }
+
     private func waitUntil(_ condition: () -> Bool) async throws {
         let deadline = Date(timeIntervalSinceNow: 5)
         while !condition(), Date() < deadline {
