@@ -67,6 +67,7 @@ public final class EventRouter {
             return
         }
         HopetLog.trace("event", "tool=\(event.tool.rawValue) evt=\(evt) sid=\(sid)")
+        describeLaunchedSubagent(event)
         if event.isSubagent == true {
             // A request needs the user, so it also changes the state of its session.
             if event.isSyncRequest { handleStateEvent(event) }
@@ -152,6 +153,7 @@ public final class EventRouter {
     private func trackSubagent(_ event: StateEvent) {
         guard let id = event.agentId else { return }
         let type = event.stringValue(forKey: "agent_type") ?? ""
+        let activity = Self.activity(of: event)
         registry.patch(event.sessionId) { s in
             let known = s.subagents.first { $0.id == id }
             switch event.event {
@@ -163,13 +165,37 @@ public final class EventRouter {
                 // Hook processes overlap: a call from before the stop can arrive after it.
                 if let finishedAt = known?.finishedAt, event.timestamp <= finishedAt { return }
                 s.markSubagentRunning(id: id, type: type, at: event.timestamp)
+                s.beginSubagentActivity(id: id, activity)
             case .postToolUse, .error, .askUserResolved:
                 // The end of a call does not show that a finished agent works again.
                 if known == nil { s.markSubagentRunning(id: id, type: type, at: event.timestamp) }
+                s.endSubagentActivity(id: id, activity)
             default:
                 break
             }
         }
+    }
+
+    /// The tool name, with the file name for file tools or the start of the command for Bash.
+    private static func activity(of event: StateEvent) -> String? {
+        guard let toolName = event.stringValue(forKey: "tool_name") else { return nil }
+        let path = event.stringValue(forKey: "tool_input.file_path")
+            ?? event.stringValue(forKey: "tool_input.notebook_path")
+        let command = toolName == "Bash" ? event.stringValue(forKey: "tool_input.command") : nil
+        let target = path.map { ($0 as NSString).lastPathComponent } ?? command
+        return [toolName, target].compactMap { $0 }
+            .map { VisibleText.singleLine($0, limit: 100) }
+            .joined(separator: ": ")
+    }
+
+    /// The Agent tool's response links the task description to the launched agent, which is not the event's sender.
+    private func describeLaunchedSubagent(_ event: StateEvent) {
+        guard event.event == .postToolUse,
+              let launchedId = event.stringValue(forKey: "tool_response.agentId"),
+              let text = event.stringValue(forKey: "tool_input.description") else { return }
+        let description = VisibleText.singleLine(text, limit: 100)
+        guard !description.isEmpty else { return }
+        registry.patch(event.sessionId) { $0.describeSubagent(id: launchedId, as: description) }
     }
 
     /// Claude Code also runs UserPromptSubmit when a background agent reports back to its session.
@@ -191,7 +217,9 @@ public final class EventRouter {
         )
         // Compaction starts the session again in place, while its background agents keep working.
         if event.stringValue(forKey: "source") == "compact" {
-            session.subagents = registry.session(event.sessionId)?.subagents ?? []
+            let previous = registry.session(event.sessionId)
+            session.subagents = previous?.subagents ?? []
+            session.subagentDescriptions = previous?.subagentDescriptions ?? [:]
         }
         registry.upsert(session)
         pruneStaleSiblings(of: session)

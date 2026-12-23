@@ -412,6 +412,8 @@ A request never waits unseen:
 - `subagent_stop` marks it finished. A stop for an unknown id is ignored: Claude Code also sends it for internal agents such as prompt suggestions.
 - A tool event or request of an agent without a row adds the row, because the start was missed, for example while the bubble was dismissed. Its elapsed time then counts from that event.
 - After a stop, only a new tool call or request with a later timestamp marks the agent as running again. Hook processes overlap, so the last events from before the stop can arrive after it. Timestamps have a resolution of one second, so a new call within the second of the stop is not recognized; the next one is.
+- The description comes from the `Agent` tool call. It is attached only when the response of that call names the agent's id (`post_tool_use` of the launching agent); it is never matched by type or order, because a wrong label is worse than none. For a background agent the link arrives right after the launch, sometimes before `subagent_start`, so it is kept per session (`Session.subagentDescriptions`) and never adds a row. For a foreground agent it arrives when the agent has finished; until then the row shows the type.
+- The activity is the tool call the agent runs now: `pre_tool_use` or a request sets it, and the end of the same call or `subagent_stop` clears it. Agents can run several tools at once, so the end of another call leaves the newest one shown. Calls are compared by the shown text.
 - `user_prompt` removes finished agents. Claude Code runs `UserPromptSubmit` also when a background agent reports back to its session; such a prompt starts with `<task-notification>` and removes nothing, or finished agents would vanish as soon as they report. It also leaves the session's title and prompt text as they were, because the user did not write it.
 - `session_start` empties the list, except after a compaction (`source` is `compact`), which continues the same session while background agents keep working.
 
@@ -579,7 +581,8 @@ No data leaves the machine. What Hopet handles, and where it stays:
 | User prompt | In memory: the first 256 characters of the latest prompt, shown in the notch details, and the title derived from it |
 | Claude's reply | In memory: the first 120 characters. `hopet-emit` reads the end of the transcript file to find it |
 | Tool input | In memory, complete, while its permission or question card is pending |
-| Subagents (id, type, start and end time) | In memory, until the next prompt after they finished or until the session is removed |
+| Subagents (id, type, start and end time, and the running tool with a file name or the first 100 characters of a Bash command) | In memory, until the next prompt after they finished or until the session is removed; the running tool until its call ends |
+| Task descriptions of subagents | In memory: the first 100 characters, until the session ends, restarts or is removed |
 | Theme resources | `~/.hopet/themes/` |
 | Crash logs | Hopet collects none |
 
@@ -671,7 +674,7 @@ The pet is globally unique, and the bubble column is a **vertical stack pinned a
 
 **Leader highlight**: the bubble of `PetInstance.drivenBySessionId` gets a slightly thicker border than the others.
 
-**Default card**: directory and title in the first line, with a `stateDurationPhrase` ("running 3s" / "5m ago") on the right; `lastAssistantMessage` in the second line, or the state label when there is none. The ✕ in the top-right corner clears zombie bubbles — if a live session is closed by mistake, its next event that starts a flow (§6.5) brings it back. Once the session has subagents, `SubagentListView` follows below. Its summary line and rows have fixed heights, so the estimate can include the exact height of the list.
+**Default card**: directory and title in the first line, with a `stateDurationPhrase` ("running 3s" / "5m ago") on the right; `lastAssistantMessage` in the second line, or the state label when there is none. The ✕ in the top-right corner clears zombie bubbles — if a live session is closed by mistake, its next event that starts a flow (§6.5) brings it back. Once the session has subagents, `SubagentListView` follows below. Its summary line and rows have fixed heights (a running agent's row has two lines, a finished one's has one), so the estimate can include the exact height of the list.
 
 **When a Permission is triggered**: the bubble becomes a decision card with the tool name, the tool input (scrollable, with invisible characters made visible and long previews cut, see [features.md §3.4.1](./features.md#341-permissionrequest-auto-expand)) and Deny / Handoff / Allow. Handoff sends `ask`, so Claude uses its own terminal prompt. `ExitPlanMode` gets a plan-approval card instead, with the plan markdown and a feedback field whose text is sent as the deny reason.
 

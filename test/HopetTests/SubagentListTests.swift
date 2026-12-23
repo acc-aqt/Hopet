@@ -31,7 +31,7 @@ final class SubagentListTests: XCTestCase {
         agent: String? = nil,
         type: String = "Explore",
         at timestamp: Date? = nil,
-        payload: [String: String] = [:],
+        payload: [String: Any] = [:],
         cwd: String = "/tmp/project"
     ) {
         clock = clock.addingTimeInterval(1)
@@ -61,6 +61,17 @@ final class SubagentListTests: XCTestCase {
         ] as [String: Any]), channel: peer.channel)
         return peer
     }
+
+    /// The Agent tool's PostToolUse: sent by the agent that launched `launched`, nil for the main agent.
+    private func sendLaunch(of launched: String, by agent: String? = nil, description: String) {
+        send(.postToolUse, agent: agent, payload: [
+            "tool_name": "Agent", "tool_input": ["description": description, "prompt": "the prompt"],
+            "tool_response.agentId": launched,
+        ])
+    }
+
+    /// The name each row shows, top to bottom.
+    private var names: [String] { (session?.listedSubagents ?? []).map(\.displayName) }
 
     private var session: Session? { registry.session("main") }
 
@@ -161,6 +172,141 @@ final class SubagentListTests: XCTestCase {
         let hook = try sendRequest(agent: "a")
         XCTAssertEqual(hook.outcome(), .waiting)
         XCTAssertEqual(rows, ["a"])
+    }
+
+    // MARK: - Description
+
+    func testBackgroundAgentShowsItsDescriptionInEitherEventOrder() {
+        send(.userPrompt)
+        send(.subagentStart, agent: "a", type: "Explore")
+        XCTAssertEqual(names, ["Explore"])
+        sendLaunch(of: "a", description: "Find the parser")
+        XCTAssertEqual(names, ["Find the parser"])
+
+        sendLaunch(of: "b", description: "Review the diff")
+        XCTAssertEqual(rows, ["a"], "the link alone does not show that an agent is running")
+        send(.subagentStart, agent: "b", type: "Explore")
+        XCTAssertEqual(names, ["Find the parser", "Review the diff"])
+    }
+
+    func testForegroundAgentShowsItsTypeUntilItFinishes() {
+        send(.userPrompt)
+        send(.preToolUse, payload: ["tool_name": "Agent", "tool_input": ["description": "Plan it"]])
+        send(.subagentStart, agent: "a", type: "Plan")
+        XCTAssertEqual(names, ["Plan"])
+
+        send(.subagentStop, agent: "a", type: "Plan")
+        sendLaunch(of: "a", description: "Plan it")
+        XCTAssertEqual(rows, ["a ✓"])
+        XCTAssertEqual(names, ["Plan it"])
+    }
+
+    func testNestedLaunchNamesTheLaunchedAgentOnly() {
+        send(.userPrompt)
+        send(.subagentStart, agent: "a", type: "general-purpose")
+        send(.subagentStart, agent: "nested", type: "Explore")
+        sendLaunch(of: "nested", by: "a", description: "Read the docs")
+        XCTAssertEqual(names, ["general-purpose", "Read the docs"])
+    }
+
+    func testAgentWithoutTypeAndDescriptionStillHasAName() {
+        send(.userPrompt)
+        send(.subagentStart, agent: "a", type: "")
+        sendLaunch(of: "a", description: " \n")
+        XCTAssertEqual(names, ["agent"])
+    }
+
+    func testDescriptionStaysWithAResumedAgent() {
+        send(.userPrompt)
+        send(.subagentStart, agent: "a")
+        sendLaunch(of: "a", description: "Find the parser")
+        send(.sessionStart, payload: ["source": "compact"])
+        send(.subagentStop, agent: "a")
+        send(.userPrompt, payload: ["prompt": "next"])
+        XCTAssertEqual(rows, [])
+
+        send(.subagentStart, agent: "a")
+        XCTAssertEqual(names, ["Find the parser"])
+    }
+
+    func testDescriptionIsOneShortLine() {
+        send(.userPrompt)
+        send(.subagentStart, agent: "a")
+        sendLaunch(of: "a", description: "Fix\n  it \u{202E}now")
+        XCTAssertEqual(names, ["Fix it \\u{202E}now"])
+
+        sendLaunch(of: "a", description: String(repeating: "x", count: 500))
+        XCTAssertEqual(names, [String(repeating: "x", count: 100) + "…"])
+    }
+
+    // MARK: - Activity
+
+    private func sendTool(_ kind: EventKind, _ name: String, _ input: [String: Any] = [:], agent: String?) {
+        send(kind, agent: agent, payload: ["tool_name": name, "tool_input": input])
+    }
+
+    /// What each row says the agent is doing, top to bottom.
+    private var activities: [String?] { (session?.listedSubagents ?? []).map(\.activity) }
+
+    func testActivityShowsTheToolWithAShortTarget() {
+        send(.userPrompt)
+        let longCommand = String(repeating: "x", count: 500)
+        let calls: [(tool: String, input: [String: Any], shown: String)] = [
+            ("Bash", ["command": "swift test", "description": "Run the tests"], "Bash: swift test"),
+            ("Bash", ["command": "cd /tmp &&\n  ls"], "Bash: cd /tmp && ls"),
+            ("Bash", ["command": longCommand], "Bash: " + String(repeating: "x", count: 100) + "…"),
+            ("Read", ["file_path": "/tmp/project/Sources/main.swift"], "Read: main.swift"),
+            ("Edit", ["file_path": "/tmp/a.txt", "old_string": "a", "new_string": "b"], "Edit: a.txt"),
+            ("NotebookEdit", ["notebook_path": "/tmp/study.ipynb"], "NotebookEdit: study.ipynb"),
+            ("Grep", ["pattern": "TODO"], "Grep"),
+            ("mcp__github__search", ["command": "secret"], "mcp__github__search"),
+        ]
+        for call in calls {
+            sendTool(.preToolUse, call.tool, call.input, agent: "a")
+            XCTAssertEqual(activities, [call.shown])
+        }
+    }
+
+    func testActivityEndsWithItsToolCall() {
+        send(.userPrompt)
+        for end in [EventKind.postToolUse, .error] {
+            sendTool(.preToolUse, "Bash", ["command": "ls"], agent: "a")
+            XCTAssertEqual(activities, ["Bash: ls"])
+            sendTool(end, "Bash", ["command": "ls"], agent: "a")
+            XCTAssertEqual(activities, [nil], "\(end)")
+        }
+    }
+
+    func testEndOfAParallelCallKeepsTheNewerActivity() {
+        send(.userPrompt)
+        sendTool(.preToolUse, "Read", ["file_path": "/tmp/a"], agent: "a")
+        sendTool(.preToolUse, "Bash", ["command": "swift test"], agent: "a")
+        sendTool(.postToolUse, "Read", ["file_path": "/tmp/a"], agent: "a")
+        XCTAssertEqual(activities, ["Bash: swift test"])
+    }
+
+    func testActivityChangesOnlyTheRowOfItsAgent() {
+        send(.userPrompt)
+        send(.subagentStart, agent: "a")
+        send(.subagentStart, agent: "b")
+        sendTool(.preToolUse, "Bash", ["command": "ls"], agent: "a")
+        sendTool(.preToolUse, "Read", ["file_path": "/tmp/b"], agent: "b")
+        XCTAssertEqual(activities, ["Bash: ls", "Read: b"])
+
+        sendTool(.preToolUse, "Bash", ["command": "ls"], agent: nil)
+        sendTool(.postToolUse, "Bash", ["command": "ls"], agent: nil)
+        sendTool(.postToolUse, "Read", ["file_path": "/tmp/b"], agent: "b")
+        XCTAssertEqual(activities, ["Bash: ls", nil])
+    }
+
+    func testFinishedAgentHasNoActivity() {
+        send(.userPrompt)
+        sendTool(.preToolUse, "Bash", ["command": "ls"], agent: "a")
+        send(.subagentStop, agent: "a")
+        XCTAssertEqual(activities, [nil])
+
+        send(.subagentStart, agent: "a")
+        XCTAssertEqual(activities, [nil])
     }
 
     // MARK: - Clearing

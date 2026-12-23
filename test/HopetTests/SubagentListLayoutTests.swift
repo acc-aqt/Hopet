@@ -21,10 +21,26 @@ final class SubagentListLayoutTests: XCTestCase {
     }
 
     func testListStopsGrowingAfterFiveRows() {
-        func height(_ agents: Int) -> CGFloat { bubbleHeight(makeSession(agents: agents), expanded: true) }
+        func height(_ agents: Int) -> CGFloat {
+            var session = makeSession(agents: agents)
+            for index in session.subagents.indices { session.subagents[index].finishedAt = nil }
+            return bubbleHeight(session, expanded: true)
+        }
         XCTAssertGreaterThan(height(5), height(4))
         XCTAssertEqual(height(6), height(5))
         XCTAssertEqual(height(30), height(5))
+    }
+
+    /// Rows must not change their height with the tool calls, and long text must not wrap.
+    func testDescriptionAndActivityDoNotChangeTheHeight() {
+        let plain = makeSession(agents: 5)
+        var described = plain
+        for index in described.subagents.indices {
+            described.subagents[index].description = String(repeating: "Long description ", count: 6)
+            guard described.subagents[index].isRunning else { continue }
+            described.subagents[index].activity = "Bash: " + String(repeating: "swift test ", count: 9)
+        }
+        XCTAssertEqual(bubbleHeight(described, expanded: true), bubbleHeight(plain, expanded: true))
     }
 
     /// Five default cards fit without scrolling; an expanded list must not push one of them out.

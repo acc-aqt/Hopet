@@ -11,15 +11,27 @@ struct SubagentListView: View {
 
     @State private var scrollOffset: CGFloat = 0
 
-    // Fixed heights, because PetStageView sizes the window from `height(count:isExpanded:)` instead of measuring.
+    // Fixed heights, because PetStageView sizes the window from `height(of:isExpanded:)` instead of measuring.
     private static let summaryHeight: CGFloat = 18
-    private static let rowHeight: CGFloat = 17
+    /// Two lines: name and activity.
+    private static let runningRowHeight: CGFloat = 28
+    private static let finishedRowHeight: CGFloat = 17
     private static let maxVisibleRows = 5
+    private static let markerWidth: CGFloat = 8
     private static let scrollSpaceName = "subagentListScroll"
 
-    static func height(count: Int, isExpanded: Bool) -> CGFloat {
-        guard count > 0 else { return 0 }
-        return summaryHeight + (isExpanded ? rowHeight * CGFloat(min(count, maxVisibleRows)) : 0)
+    /// `agents` in display order.
+    static func height(of agents: [Subagent], isExpanded: Bool) -> CGFloat {
+        guard !agents.isEmpty else { return 0 }
+        return summaryHeight + (isExpanded ? rowsHeight(agents.prefix(maxVisibleRows)) : 0)
+    }
+
+    private static func rowsHeight(_ agents: some Sequence<Subagent>) -> CGFloat {
+        agents.reduce(0) { $0 + rowHeight($1) }
+    }
+
+    private static func rowHeight(_ agent: Subagent) -> CGFloat {
+        agent.isRunning ? runningRowHeight : finishedRowHeight
     }
 
     var body: some View {
@@ -70,7 +82,7 @@ struct SubagentListView: View {
     }
 
     private var scrollingRows: some View {
-        let viewportHeight = Self.rowHeight * CGFloat(Self.maxVisibleRows)
+        let viewportHeight = Self.rowsHeight(subagents.prefix(Self.maxVisibleRows))
         return ScrollView(.vertical, showsIndicators: false) {
             rows
                 .padding(.trailing, 12)
@@ -88,7 +100,7 @@ struct SubagentListView: View {
         .onPreferenceChange(SubagentScrollOffsetKey.self) { scrollOffset = $0 }
         .overlay(alignment: .trailing) {
             PixelScrollThumb(
-                contentHeight: Self.rowHeight * CGFloat(subagents.count),
+                contentHeight: Self.rowsHeight(subagents),
                 viewportHeight: viewportHeight,
                 offset: scrollOffset
             )
@@ -96,31 +108,41 @@ struct SubagentListView: View {
     }
 
     private func row(_ agent: Subagent) -> some View {
-        HStack(spacing: 5) {
-            Group {
-                if agent.isRunning {
-                    Circle()
-                        .fill(PetState.toolUse.accentColor)
-                        .frame(width: 5, height: 5)
-                } else {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 7, weight: .bold))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 5) {
+                Group {
+                    if agent.isRunning {
+                        Circle()
+                            .fill(PetState.toolUse.accentColor)
+                            .frame(width: 5, height: 5)
+                    } else {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 7, weight: .bold))
+                    }
                 }
+                .frame(width: Self.markerWidth)
+                Text(agent.displayName)
+                    .font(.system(size: 10))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 6)
+                Text("\(agent.isRunning ? "running" : "finished in") \(agent.elapsedDescription(now: now))")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            .frame(width: 8)
-            Text(agent.type.isEmpty ? "agent" : agent.type)
-                .font(.system(size: 10))
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 6)
-            Text("\(agent.isRunning ? "running" : "finished in") \(agent.elapsedDescription(now: now))")
-                .font(.system(size: 9))
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize()
+            if agent.isRunning {
+                Text(agent.activity ?? "Working…")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .padding(.leading, Self.markerWidth + 5)
+            }
         }
-        .frame(height: Self.rowHeight)
+        .frame(height: Self.rowHeight(agent))
         .opacity(agent.isRunning ? 1 : 0.55)
         .accessibilityElement(children: .combine)
     }

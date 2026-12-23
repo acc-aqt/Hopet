@@ -153,6 +153,9 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
     public internal(set) var stateBehindRequests: PetState?
     /// Subagents in start order, finished ones included until the next user prompt.
     public var subagents: [Subagent] = []
+    /// Task descriptions by agent id. Kept apart from the rows, because a link can arrive before its agent's row
+    /// and an agent can return after its row was removed.
+    public internal(set) var subagentDescriptions: [String: String] = [:]
 
     public init(
         id: String,

@@ -154,7 +154,7 @@ public struct PetStageView: View {
     private static func subagentListHeight(_ session: Session, isExpanded: Bool) -> CGFloat {
         guard session.pendingKind == nil, !session.subagents.isEmpty else { return 0 }
         return subagentListSpacing
-            + SubagentListView.height(count: session.subagents.count, isExpanded: isExpanded)
+            + SubagentListView.height(of: session.listedSubagents, isExpanded: isExpanded)
     }
 
     public var body: some View {
