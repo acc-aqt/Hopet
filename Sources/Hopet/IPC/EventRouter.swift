@@ -22,12 +22,15 @@ public final class EventRouter {
     }
 
     /// Events that never touch a session: they are dropped, and a request among them is handed back to Claude.
+    /// Subagent events are dropped too while their session has no bubble, so a dismissed bubble stays closed.
     /// See architecture.md §7.4.
     private func dropReason(_ event: StateEvent) -> String? {
         // hopet-emit's fallback for a missing session_id. It is new on every event, so nothing later could
         // resolve a session or card created for it.
         if event.sessionId.hasPrefix("anon-") { return "anonymous" }
-        if event.isSubagent == true && !event.isSyncRequest { return "subagent" }
+        if event.isSubagent == true, !event.isSyncRequest, registry.session(event.sessionId) == nil {
+            return "subagent-without-session"
+        }
         return nil
     }
 
@@ -37,7 +40,7 @@ public final class EventRouter {
     /// - stop, stopFailure: the agent's turn ended, normally or by an API error.
     /// - userPrompt: a new turn started. An interrupted turn sends no stop event.
     /// - askUserResolved: AskUserQuestion has been answered (on either side).
-    /// Subagent events are otherwise dropped, but they release the subagent's own requests.
+    /// Subagent events release only the subagent's own requests.
     /// Runs before the state transition: an emptied queue shows the state behind it, which `completed` then replaces.
     private func releaseSettledRequests(_ event: StateEvent) {
         switch event.event {
@@ -64,11 +67,19 @@ public final class EventRouter {
             return
         }
         HopetLog.trace("event", "tool=\(event.tool.rawValue) evt=\(evt) sid=\(sid)")
+        if event.isSubagent == true {
+            // A request needs the user, so it also changes the state of its session.
+            if event.isSyncRequest { handleStateEvent(event) }
+            trackSubagent(event)
+            registry.patch(event.sessionId) { $0.lastActivityAt = event.timestamp }
+            return
+        }
         switch event.event {
         case .sessionStart:
             handleSessionStart(event)
         case .sessionEnd:
             registry.remove(event.sessionId)
+            registry.forgetSubagentListChoice(of: event.sessionId)
         default:
             handleStateEvent(event)
         }
@@ -137,8 +148,37 @@ public final class EventRouter {
 
     // MARK: -
 
+    /// Updates the row of the agent that sent the event. See architecture.md §7.4.
+    private func trackSubagent(_ event: StateEvent) {
+        guard let id = event.agentId else { return }
+        let type = event.stringValue(forKey: "agent_type") ?? ""
+        registry.patch(event.sessionId) { s in
+            let known = s.subagents.first { $0.id == id }
+            switch event.event {
+            case .subagentStart:
+                s.markSubagentRunning(id: id, type: type, at: event.timestamp)
+            case .subagentStop:
+                s.markSubagentFinished(id: id, at: event.timestamp)
+            case .preToolUse, .permissionAsk, .askUser:
+                // Hook processes overlap: a call from before the stop can arrive after it.
+                if let finishedAt = known?.finishedAt, event.timestamp <= finishedAt { return }
+                s.markSubagentRunning(id: id, type: type, at: event.timestamp)
+            case .postToolUse, .error, .askUserResolved:
+                // The end of a call does not show that a finished agent works again.
+                if known == nil { s.markSubagentRunning(id: id, type: type, at: event.timestamp) }
+            default:
+                break
+            }
+        }
+    }
+
+    /// Claude Code also runs UserPromptSubmit when a background agent reports back to its session.
+    private static func isBackgroundTaskReport(_ prompt: String) -> Bool {
+        prompt.hasPrefix("<task-notification>")
+    }
+
     private func handleSessionStart(_ event: StateEvent) {
-        let session = Session(
+        var session = Session(
             id: event.sessionId,
             tool: event.tool,
             cwd: event.cwd ?? FileManager.default.currentDirectoryPath,
@@ -149,6 +189,10 @@ public final class EventRouter {
             currentState: .idle,
             stateSince: event.timestamp
         )
+        // Compaction starts the session again in place, while its background agents keep working.
+        if event.stringValue(forKey: "source") == "compact" {
+            session.subagents = registry.session(event.sessionId)?.subagents ?? []
+        }
         registry.upsert(session)
         pruneStaleSiblings(of: session)
     }
@@ -161,11 +205,15 @@ public final class EventRouter {
     /// clear everything just because cwd / host match. The only criterion is "still alive": whether lastActivityAt is older than stalenessThreshold.
     /// State can't be the criterion - `idle` isn't terminal; it's the resting state of a live session between turns (responding →
     /// completed → idle), and a sibling panel that just answered drops to idle within seconds. Judging by terminal state would kill legitimate siblings.
+    ///
+    /// Running subagents also count as alive: one long command sends no events, and later subagent events
+    /// would not bring the bubble back.
     private static let stalenessThreshold: TimeInterval = 90
     private func pruneStaleSiblings(of new: Session) {
         let now = Date()
         let victims = registry.activeSessions(of: new.tool).filter { other in
-            guard other.id != new.id, other.cwd == new.cwd, other.pendingRequests.isEmpty else { return false }
+            guard other.id != new.id, other.cwd == new.cwd,
+                  other.pendingRequests.isEmpty, other.runningSubagentCount == 0 else { return false }
             return now.timeIntervalSince(other.lastActivityAt) > Self.stalenessThreshold
         }
         for v in victims {
@@ -229,6 +277,9 @@ public final class EventRouter {
                 // New turn: clear the previous turn's assistant ending so the "thinking" context
                 // doesn't still show an irrelevant reply from minutes ago.
                 s.lastAssistantMessage = nil
+                if !Self.isBackgroundTaskReport(event.stringValue(forKey: "prompt") ?? "") {
+                    s.subagents.removeAll { !$0.isRunning }
+                }
             case .askUser where !event.isSyncRequest:
                 let q = event.stringValue(forKey: "tool_input.question")
                        ?? event.stringValue(forKey: "message")

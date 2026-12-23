@@ -26,6 +26,8 @@ public struct PetStageView: View {
 
     @State private var now: Date = Date()
     @State private var scrollMetrics = ScrollMetrics()
+    /// The bubble whose subagent list was expanded last; it stays in view when bubble heights change.
+    @State private var focusedSubagentListId: String?
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     private static let scrollSpaceName = "petStageScroll"
 
@@ -54,12 +56,15 @@ public struct PetStageView: View {
     /// Total window height = bubble block (<= this bound) + seal + bottom margin, shrinking dynamically with the actual bubble count,
     /// instead of a fixed 620 for the worst case; otherwise with no bubbles the top would be empty air and the seal pinned to the window
     /// bottom could never be dragged into the upper half of the screen. Bubbles beyond the bound scroll inside the ScrollView.
-    static let maxBubbleViewportHeight: CGFloat =
+    /// The tallest subagent list is added on top, see `bubbleViewportHeight`.
+    private static let maxBubbleViewportHeight: CGFloat =
         max(defaultBubbleAreaMaxHeight, planApprovalBubbleHeight)
     /// Top/bottom safe margin reserved for the stroke inside the ScrollView content.
     private static let contentVerticalPadding: CGFloat = 1
     /// Visual spacing between the bubble column and the top of the pet's head.
     private static let bubbleToPetGap: CGFloat = 6
+    /// VStack spacing between the text of a default card and its subagent list.
+    private static let subagentListSpacing: CGFloat = 4
     /// Vertical spacing between bubbles.
     private static let interBubbleSpacing: CGFloat = 6
     /// Margin between the pet and the window bottom. After clamping to the screen bottom, this is the safe distance between the seal and the dock.
@@ -102,23 +107,32 @@ public struct PetStageView: View {
     /// the viewport stayed at the old value for a frame and the content top was pushed out of the ScrollView by alignment .bottom,
     /// visually showing "the bubble is taller than the viewport and cut off".
     /// Now one-way: session shape changes -> estimate recomputed -> viewport synced directly; measured is only used for the scroll bar.
-    static func bubbleViewportHeight(sessions: [Session]) -> CGFloat {
+    ///
+    /// The bound grows with the tallest subagent list, so expanding a list does not push another card out of view.
+    static func bubbleViewportHeight(sessions: [Session], expandedSubagentLists: Set<String>) -> CGFloat {
         guard !sessions.isEmpty else { return 0 }
-        let estimated = estimatedBubbleContentHeight(sessions: sessions)
-        return min(estimated, maxBubbleViewportHeight)
+        let estimated = estimatedBubbleContentHeight(sessions: sessions, expandedSubagentLists: expandedSubagentLists)
+        let tallestList = sessions
+            .map { subagentListHeight($0, isExpanded: expandedSubagentLists.contains($0.id)) }
+            .max() ?? 0
+        return min(estimated, maxBubbleViewportHeight + tallestList)
     }
 
     /// Total window height: bubble block (0 when empty) + seal + bottom margin. Used by PetWindowController
     /// to set the NSPanel height dynamically, keeping origin.y fixed so the seal's bottom stays put and no empty space piles up on top.
-    static func stageHeight(sessions: [Session]) -> CGFloat {
-        let viewport = bubbleViewportHeight(sessions: sessions)
+    static func stageHeight(sessions: [Session], expandedSubagentLists: Set<String>) -> CGFloat {
+        let viewport = bubbleViewportHeight(sessions: sessions, expandedSubagentLists: expandedSubagentLists)
         let bubbleBlock = sessions.isEmpty ? 0 : viewport + bubbleToPetGap
         return bubbleBlock + PetBadgeView.renderedSize + petBottomPadding
     }
 
-    private static func estimatedBubbleContentHeight(sessions: [Session]) -> CGFloat {
+    private static func estimatedBubbleContentHeight(
+        sessions: [Session], expandedSubagentLists: Set<String>
+    ) -> CGFloat {
         let bubblesHeight = sessions.reduce(CGFloat(0)) { partial, session in
-            partial + estimatedBubbleHeight(session)
+            partial
+                + estimatedBubbleHeight(session)
+                + subagentListHeight(session, isExpanded: expandedSubagentLists.contains(session.id))
         }
         let spacingCount = max(sessions.count - 1, 0)
         return bubblesHeight
@@ -136,12 +150,20 @@ public struct PetStageView: View {
         }
     }
 
+    /// Exact height the list adds to the default card; a pending card replaces the list.
+    private static func subagentListHeight(_ session: Session, isExpanded: Bool) -> CGFloat {
+        guard session.pendingKind == nil, !session.subagents.isEmpty else { return 0 }
+        return subagentListSpacing
+            + SubagentListView.height(count: session.subagents.count, isExpanded: isExpanded)
+    }
+
     public var body: some View {
         let sessions = self.sessions
+        let expandedLists = registry.expandedSubagentLists
         let ids = sessions.map(\.id)
         let pendingSig = pendingSignature(of: sessions)
-        let viewportHeight = PetStageView.bubbleViewportHeight(sessions: sessions)
-        let stageH = PetStageView.stageHeight(sessions: sessions)
+        let viewportHeight = PetStageView.bubbleViewportHeight(sessions: sessions, expandedSubagentLists: expandedLists)
+        let stageH = PetStageView.stageHeight(sessions: sessions, expandedSubagentLists: expandedLists)
 
         return VStack(spacing: 0) {
             ScrollViewReader { proxy in
@@ -149,9 +171,13 @@ public struct PetStageView: View {
                     VStack(spacing: PetStageView.interBubbleSpacing) {
                         ForEach(sessions) { session in
                             SessionBubbleView(
-                                bubble: makeBubble(session: session),
+                                bubble: PetStageView.makeBubble(
+                                    session: session,
+                                    isSubagentListExpanded: expandedLists.contains(session.id)
+                                ),
                                 isLeader: pet.drivenBySessionId == session.id,
                                 stateDurationPhrase: session.stateDurationPhrase(now: now),
+                                now: now,
                                 onResolvePermission: { decision, reason in
                                     guard let pp = session.pendingPermission else { return }
                                     onResolvePermission(session.id, pp.requestId, decision, reason)
@@ -160,7 +186,8 @@ public struct PetStageView: View {
                                     guard let pa = session.pendingAskUser else { return }
                                     onResolveAskUser(session.id, pa.requestId, answers, cancel)
                                 },
-                                onDismiss: { onDismiss(session.id) }
+                                onDismiss: { onDismiss(session.id) },
+                                onToggleSubagentList: { toggleSubagentList(of: session.id) }
                             )
                             .id(session.id)
                             .transition(.asymmetric(
@@ -256,7 +283,7 @@ public struct PetStageView: View {
     }
 
     /// Scrolls the ScrollView to the bubble that "should be focused", so neither popups nor the default anchor get clipped.
-    /// Priority: large pending card > oldest default anchor. Cards near the edges use .top / .bottom anchors;
+    /// Priority: large pending card > last expanded subagent list > oldest default anchor. Cards near the edges use .top / .bottom anchors;
     /// otherwise SwiftUI's default minimal-scroll behavior leaves large cards half visible.
     private func scrollToFocus(proxy: ScrollViewProxy, animated: Bool) {
         let snap = self.sessions
@@ -264,9 +291,9 @@ public struct PetStageView: View {
 
         let targetId: String
         let anchor: UnitPoint
-        if let pendingId = pendingFocusId(in: snap),
-           let idx = snap.firstIndex(where: { $0.id == pendingId }) {
-            targetId = pendingId
+        if let focusId = pendingFocusId(in: snap) ?? focusedSubagentListId,
+           let idx = snap.firstIndex(where: { $0.id == focusId }) {
+            targetId = focusId
             if idx == 0 {
                 anchor = .top
             } else if idx == snap.count - 1 {
@@ -287,7 +314,12 @@ public struct PetStageView: View {
         }
     }
 
-    private func makeBubble(session: Session) -> SessionBubble {
+    private func toggleSubagentList(of sessionId: String) {
+        registry.toggleSubagentList(of: sessionId)
+        focusedSubagentListId = registry.expandedSubagentLists.contains(sessionId) ? sessionId : nil
+    }
+
+    static func makeBubble(session: Session, isSubagentListExpanded: Bool) -> SessionBubble {
         SessionBubble(
             id: session.id,
             tool: session.tool,
@@ -299,7 +331,9 @@ public struct PetStageView: View {
             pendingQuestion: session.pendingQuestion,
             pendingAskUser: session.pendingAskUser,
             pendingPermission: session.pendingPermission,
-            requestCaption: session.requestCaption
+            requestCaption: session.requestCaption,
+            subagents: session.listedSubagents,
+            isSubagentListExpanded: isSubagentListExpanded
         )
     }
 }
@@ -319,7 +353,7 @@ private struct ScrollMetricsKey: PreferenceKey {
 
 /// Pixel-style scroll bar thumb: shown only when the content exceeds the viewport.
 /// Colors follow colorScheme to match PixelChrome; non-interactive (it doesn't handle dragging).
-private struct PixelScrollThumb: View {
+struct PixelScrollThumb: View {
     @Environment(\.colorScheme) private var colorScheme
     let contentHeight: CGFloat
     let viewportHeight: CGFloat

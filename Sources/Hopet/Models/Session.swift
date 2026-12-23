@@ -151,6 +151,8 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
     public internal(set) var pendingRequests: [PendingRequest] = []
     /// What the main agent is doing while open requests keep `currentState` on a waiting state; nil without open requests.
     public internal(set) var stateBehindRequests: PetState?
+    /// Subagents in start order, finished ones included until the next user prompt.
+    public var subagents: [Subagent] = []
 
     public init(
         id: String,
@@ -244,7 +246,7 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
         return currentState.isRunning ? "running \(unit)" : "\(unit) ago"
     }
 
-    private static func humanDuration(_ seconds: Int) -> String {
+    static func humanDuration(_ seconds: Int) -> String {
         if seconds < 60 { return "\(seconds)s" }
         if seconds < 3600 { return "\(seconds / 60)m" }
         return "\(seconds / 3600)h"

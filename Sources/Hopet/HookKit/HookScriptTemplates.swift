@@ -39,6 +39,12 @@ enum HookScriptTemplates {
             ],
             "StopFailure": [
                 entry("\(emitPath) --tool claude-code --event stop_failure")
+            ],
+            "SubagentStart": [
+                entry("\(emitPath) --tool claude-code --event subagent_start")
+            ],
+            "SubagentStop": [
+                entry("\(emitPath) --tool claude-code --event subagent_stop")
             ]
         ]
     }
