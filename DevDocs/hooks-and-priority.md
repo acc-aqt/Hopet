@@ -118,7 +118,7 @@ The leader is recomputed from all sessions on every trigger rather than updated 
 | A new session is `idle` at the moment it connects (session_start) | Does not affect pet aggregation (idle has the lowest priority) |
 | Another session completes (completed) while the pet is in askUser | The pet stays in askUser; the completed session's bubble turns green and returns to idle after 2s |
 | When AskUserQuestion fires | That session's bubble auto-expands into an answer card; after the user answers, `updatedInput.answers` is returned synchronously through the suspended PermissionRequest hook, working across all terminal hosts (see [architecture.md §8.4.2](./architecture.md#842-hook-registration-and-routing)) |
-| A subagent triggers a synchronous hook (permission_ask / ask_user) | The request is rerouted to its main session, so the card appears on the bubble the user knows; see [architecture.md §7.4](./architecture.md#74-subagent-rerouting) for the detection and its known gaps |
+| A subagent triggers a synchronous hook (permission_ask / ask_user) | The request is processed on its parent session, so the card appears on the bubble the user knows and the pet enters the waiting state; see [architecture.md §7.4](./architecture.md#74-subagent-events) |
 
 ### 3.4 Anti-Patterns (Explicitly Not Done)
 

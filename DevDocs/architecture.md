@@ -196,7 +196,7 @@ flowchart LR
 - `FrameCodec` — length-prefixed JSON frame encoding/decoding
 - `EventRouter` (@MainActor) — applies `StateEvent`s to `SessionRegistry`; additionally:
   - Drops events while the listener toggle is off
-  - Drops or reroutes subagent events (§7.4)
+  - Drops subagent state events and processes subagent requests on the parent session (§7.4)
   - Removes dead sessions of the same directory when a session starts (`pruneStaleSiblings`, §7.3)
   - Clears pending cards that were resolved elsewhere (`PermissionPrompter.cancelPending`, §7.2)
 
@@ -271,7 +271,7 @@ The declarations live in `Sources/Hopet/Models/`; this section explains only wha
 
 `Session` in `Sources/Hopet/Models/Session.swift`. Fields whose meaning is not obvious:
 
-- **`id`**: the `session_id` from the hook. When it is missing, `hopet-emit` generates `anon-<8 characters>`; such events cannot be matched to later ones, so state events with this id are dropped instead of creating a new bubble each time.
+- **`id`**: the `session_id` from the hook. When it is missing, `hopet-emit` generates `anon-<8 characters>`; such events cannot be matched to later ones, so events with this id are dropped instead of creating a new bubble each time, and requests are handed back to Claude (§7.4).
 - **`title`**: the first 32 characters of the **latest** prompt, without the leading context blocks an IDE adds (`<ide_selection>` and similar), so it follows the conversation. `displayTitle` falls back to the last directory name.
 - **`terminalApp` / `terminalTty` / `terminalSessionId`**: the `TERM_PROGRAM` value (for example `iTerm.app`, not a bundle id), the tty, and `ITERM_SESSION_ID` or `TERM_SESSION_ID` of the hook process. They are informational: only the tty is used, in one trace line.
 - **`lastActivityAt`**: time of the last event of any kind; drives the cleanup rules in §7.3. `stateSince` only changes with the state.
@@ -379,21 +379,17 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 
 > Hopet **does not assume** hook scripts send heartbeats. "No events for x seconds" never changes what state a session shows, except for the thinking upgrade; it only decides when a session is considered dead.
 
-### 7.4 Subagent Rerouting
+### 7.4 Subagent Events
 
-A subagent does not get its own bubble — from the user's point of view, it is part of the main session. `EventRouter` treats an event as coming from a subagent if one of these holds:
+A subagent does not get its own bubble — from the user's point of view, it is part of its session. Claude Code sends subagent events with the parent's session id and adds an `agent_id` and `agent_type`. Only the `agent_id` marks a subagent: `hopet-emit` turns it into `isSubagent`, and `EventRouter` looks at nothing else. The `agent_type` alone is no marker, because main sessions started with `claude --agent` send it too.
 
-- `isSubagent` is set: `hopet-emit` found an `agent_id` in stdin. The `agent_type` alone is no marker, because main sessions started with `claude --agent` send it too.
-- The session id starts with `anon-` (§6.2).
-- Another session id was seen first for the same `transcript_path`. The first one counts as the main session of that transcript.
+- **State events** from a subagent are dropped, so the main bubble does not flicker with the subagent's tool calls. They create no session.
+- **Requests** (permission, AskUserQuestion) must reach the user, so they are processed on the parent session like its own: the session enters `permissionPrompt` / `askUser` and the card attaches to its bubble. The one difference is that the session keeps its directory, because a subagent can run in its own worktree.
 
-State events from a subagent are dropped, so the main bubble does not flicker with the subagent's tool calls. Synchronous requests (permission, AskUserQuestion) must reach the user, so they are rerouted:
+A request never waits unseen:
 
-1. Look up the main session of the `transcript_path`.
-2. If its id differs from the event's, rewrite the event with `StateEvent.reroute(toSessionId:)`, which also clears the subagent flag.
-3. Process it like an event of the main session → the state changes and the card attaches to the main bubble.
-
-Known gaps: when a flagged request already carries the main session's id, the card appears but the state does not change. When no main session is known, no card appears and the request stays open until `hopet-emit` or the app exits.
+- If the session is unknown, for example after an app restart, the request creates it (§6.5), so the card has a bubble.
+- If the hook input had no session id (`anon-`, §6.2), nothing later could be matched to the request. `EventRouter` closes the connection at once and Claude shows its own prompt.
 
 ### 7.5 Aggregated Pet State (multiple sessions → single pet)
 

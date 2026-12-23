@@ -11,14 +11,6 @@ public final class EventRouter {
     /// Injected by SceneRouter; reads ConfigStore.current.listeners.
     private let isToolListening: (AITool) -> Bool
 
-    // Subagent detection (v0.x, since Claude Code doesn't yet stably expose agent_id/parent_session_id):
-    // merge by transcript_path into "one bubble per chat panel" -
-    //   - the first session_id seen for a transcript_path is treated as that panel's main agent;
-    //   - other session_ids with the same transcript_path are subagents, and their events are dropped.
-    // transcript_path isn't on every event, so cache session_id → transcript_path for lookups on later events.
-    private var transcriptToPrimary: [String: String] = [:]
-    private var sessionToTranscript: [String: String] = [:]
-
     public init(
         registry: SessionRegistry,
         permissionPrompter: PermissionPrompter,
@@ -29,42 +21,14 @@ public final class EventRouter {
         self.isToolListening = isToolListening
     }
 
-    private func transcriptPath(of event: StateEvent) -> String? {
-        event.stringValue(forKey: "transcript_path")
-    }
-
-    private func isSubagentEvent(_ event: StateEvent) -> Bool {
-        // hopet-emit generates anon-XXXX as a fallback when the hook payload lacks session_id;
-        // such events can't be tracked across events, so treat them as subagent / noise and drop them rather than creating a new bubble each time.
-        if event.sessionId.hasPrefix("anon-") { return true }
-        // Explicit signals take precedence (if Claude Code exposes agent_id or similar in the future, hopet-emit turns it into isSubagent=true).
-        if event.isSubagent == true { return true }
-        // Fallback detection via transcript_path.
-        let tp = transcriptPath(of: event) ?? sessionToTranscript[event.sessionId]
-        guard let tp, !tp.isEmpty else { return false }
-        sessionToTranscript[event.sessionId] = tp
-        if let primary = transcriptToPrimary[tp] {
-            return primary != event.sessionId
-        } else {
-            transcriptToPrimary[tp] = event.sessionId
-            return false
-        }
-    }
-
-    private func cleanupMaps(removedSessionId: String) {
-        guard let tp = sessionToTranscript.removeValue(forKey: removedSessionId) else { return }
-        // When the main agent ends, clear all cached entries (including subagents) for the same transcript to avoid long-term buildup.
-        if transcriptToPrimary[tp] == removedSessionId {
-            transcriptToPrimary.removeValue(forKey: tp)
-            sessionToTranscript = sessionToTranscript.filter { $0.value != tp }
-        }
-    }
-
-    /// Called after an external party (SceneRouter's listener mute sweep) removes a session, to clear its associated
-    /// transcript cache. After the listener toggle is turned back on, stale transcriptToPrimary entries would
-    /// reroute later subagent sync requests to a dead sid, so they must be cleared along with the session.
-    public func purgeTranscriptMaps(for sessionId: String) {
-        cleanupMaps(removedSessionId: sessionId)
+    /// Events that never touch a session: they are dropped, and a request among them is handed back to Claude.
+    /// See architecture.md §7.4.
+    private func dropReason(_ event: StateEvent) -> String? {
+        // hopet-emit's fallback for a missing session_id. It is new on every event, so nothing later could
+        // resolve a session or card created for it.
+        if event.sessionId.hasPrefix("anon-") { return "anonymous" }
+        if event.isSubagent == true && !event.isSyncRequest { return "subagent" }
+        return nil
     }
 
     /// Feeds a StateEvent directly.
@@ -77,10 +41,8 @@ public final class EventRouter {
             HopetLog.trace("skip", "reason=listener-off sid=\(sid) evt=\(evt) tool=\(event.tool.rawValue)")
             return
         }
-        // Subagents (child contexts spawned by the Task tool) don't enter the registry and show no bubble.
-        // One user session has exactly one bubble; subagent activity is reflected through the parent session's state.
-        if isSubagentEvent(event) {
-            HopetLog.trace("skip", "reason=subagent sid=\(sid) evt=\(evt) tool=\(event.tool.rawValue)")
+        if let reason = dropReason(event) {
+            HopetLog.trace("skip", "reason=\(reason) sid=\(sid) evt=\(evt) tool=\(event.tool.rawValue)")
             return
         }
         HopetLog.trace("event", "tool=\(event.tool.rawValue) evt=\(evt) sid=\(sid)")
@@ -93,7 +55,6 @@ public final class EventRouter {
             // without an explicit cancel the pending reply closure stays in the table forever, effectively leaking the socket fd.
             permissionPrompter.cancelPending(sessionId: event.sessionId)
             registry.remove(event.sessionId)
-            cleanupMaps(removedSessionId: event.sessionId)
         default:
             handleStateEvent(event)
         }
@@ -111,9 +72,8 @@ public final class EventRouter {
     /// AskUserQuestion (tool_name == "AskUserQuestion") also comes in via the PermissionRequest hook
     /// and takes the structured elicitation path: the reply carries updatedInput.answers.
     ///
-    /// Subagent handling: fire-and-forget events (pre/post tool use, etc.) are dropped to avoid a bubble explosion;
-    /// but permission_ask / askUser, sync events the user must answer, are **rerouted** to the main
-    /// session of their transcript to attach a bubble - otherwise Hopet stays silent while Claude shows its own fallback UI, a disjointed experience.
+    /// A subagent's request carries its parent's session id, so it is processed like a request of the parent:
+    /// the session changes state and the card attaches to its bubble.
     public func handleRaw(_ data: Data, channel: SocketServer.ClientChannel) {
         do {
             let raw = try Self.decoder.decode(StateEvent.self, from: data)
@@ -128,63 +88,27 @@ public final class EventRouter {
             // In the hook protocol, AskUserQuestion is permission_ask + tool_name="AskUserQuestion".
             // Normalize it to .askUser at the router entry; downstream (state machine, enqueue branch) only looks at EventKind.
             let isAskUser = raw.event == .permissionAsk && isAskUserQuestion(raw)
-            let normalized = isAskUser ? raw.normalized(event: .askUser) : raw
+            let event = isAskUser ? raw.normalized(event: .askUser) : raw
 
-            // Run once for its side effects: fills the transcriptToPrimary table and computes the subagent flag.
-            let subagent = isSubagentEvent(normalized)
-            // Sync events need a requestId to be enqueued; without one they degrade to fire-and-forget.
-            let isSyncRequest = (normalized.event == .permissionAsk || normalized.event == .askUser)
-                && normalized.requestId != nil
-
-            // Subagent fire-and-forget: keep the original "drop + close connection". handle() writes a trace line.
-            if subagent && !isSyncRequest {
-                handle(normalized)
+            handle(event)
+            guard event.isSyncRequest, dropReason(event) == nil else {
                 channel.reply(nil)
                 return
             }
-
-            // Subagent sync request: reroute to the main session (the first main agent on the same transcript_path).
-            // If no main session is found (e.g. the main agent hasn't sent SessionStart yet), fall back to the subagent's own sid,
-            // degrading to v0 behavior when the main sid is missing; either way the user always sees a bubble.
-            let routed: StateEvent
-            if subagent, let primary = primarySessionId(forTranscriptOf: normalized),
-               primary != normalized.sessionId {
-                HopetLog.trace("reroute",
-                    "sub→primary subSid=\(normalized.sessionId.hopetShortId) primary=\(primary.hopetShortId) evt=\(normalized.event.rawValue)")
-                routed = normalized.reroute(toSessionId: primary)
+            // handle(_:) created the session if it was unknown, so the card always has a bubble.
+            let sidShort = event.sessionId.hopetShortId
+            let reqShort = event.requestId?.hopetShortId ?? "-"
+            if event.event == .askUser {
+                HopetLog.trace("askuser", "enqueue sid=\(sidShort) reqId=\(reqShort)")
+                permissionPrompter.enqueueAskUser(event, channel: channel)
             } else {
-                routed = normalized
-            }
-
-            handle(routed)
-            if routed.requestId != nil {
-                let sidShort = routed.sessionId.hopetShortId
-                let reqShort = routed.requestId!.hopetShortId
-                switch routed.event {
-                case .askUser:
-                    HopetLog.trace("askuser", "enqueue sid=\(sidShort) reqId=\(reqShort)")
-                    permissionPrompter.enqueueAskUser(routed, channel: channel)
-                case .permissionAsk:
-                    HopetLog.trace("perm", "enqueue sid=\(sidShort) reqId=\(reqShort)")
-                    permissionPrompter.enqueue(routed, channel: channel)
-                default:
-                    channel.reply(nil)
-                }
-            } else {
-                channel.reply(nil)
+                HopetLog.trace("perm", "enqueue sid=\(sidShort) reqId=\(reqShort)")
+                permissionPrompter.enqueue(event, channel: channel)
             }
         } catch {
             HopetLog.trace("error", "decode StateEvent failed: \(error)")
             channel.reply(nil)
         }
-    }
-
-    /// Returns the main session id registered for the event's transcript_path.
-    /// `isSubagentEvent` has already filled the transcriptToPrimary table; this is just a lookup.
-    private func primarySessionId(forTranscriptOf event: StateEvent) -> String? {
-        let tp = transcriptPath(of: event) ?? sessionToTranscript[event.sessionId]
-        guard let tp else { return nil }
-        return transcriptToPrimary[tp]
     }
 
     private static let decoder: JSONDecoder = {
@@ -236,7 +160,6 @@ public final class EventRouter {
             HopetLog.trace("autoprune", "remove stale peer sid=\(v.id.hopetShortId) cwd=\(new.cwd) state=\(v.currentState.rawValue) idle=\(idle)s host=\(host) (replaced by sid=\(new.id.hopetShortId))")
             permissionPrompter.cancelPending(sessionId: v.id)
             registry.remove(v.id)
-            cleanupMaps(removedSessionId: v.id)
         }
     }
 
@@ -269,7 +192,8 @@ public final class EventRouter {
 
         // Update session fields with details carried by the event.
         registry.patch(event.sessionId) { s in
-            if let cwd = event.cwd { s.cwd = cwd }
+            // A subagent can run in its own worktree; the bubble keeps showing its session's directory.
+            if let cwd = event.cwd, event.isSubagent != true { s.cwd = cwd }
             // Terminal info: use the latest event that has a value (also fills in after an old session is restored).
             if let app = event.terminalApp { s.terminalApp = app }
             if let tty = event.terminalTty { s.terminalTty = tty }
