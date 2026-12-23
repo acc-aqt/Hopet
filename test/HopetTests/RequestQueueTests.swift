@@ -153,6 +153,34 @@ final class RequestQueueTests: XCTestCase {
         }
     }
 
+    // MARK: - Caption
+
+    func testCaptionShowsPositionOnlyWhileSeveralRequestsWait() throws {
+        try send(.userPrompt)
+        let hooks = try [askPermission("r1"), askPermission("r2", agent: "a"), askQuestion("q3", agent: "b")]
+        try withExtendedLifetime(hooks) {
+            XCTAssertEqual(session?.requestCaption, "1 of 3")
+            decide("r1")
+            XCTAssertEqual(session?.requestCaption, "1 of 2 · from Explore")
+            decide("r2")
+            XCTAssertEqual(session?.requestCaption, "from Explore")
+            prompter.resolveAskUser(sessionId: "main", requestId: "q3", answers: [:], cancel: true)
+            XCTAssertNil(session?.requestCaption)
+        }
+    }
+
+    func testCaptionNamesOnlySubagents() throws {
+        try withExtendedLifetime(send(.permissionAsk, requestId: "r1",
+                                      payload: ["tool_name": "Bash", "agent_type": "security-reviewer"])) {
+            XCTAssertNil(session?.requestCaption)
+            decide("r1")
+        }
+        try withExtendedLifetime(send(.permissionAsk, agent: "a", agentType: nil, requestId: "r2",
+                                      payload: ["tool_name": "Bash"])) {
+            XCTAssertEqual(session?.requestCaption, "from a subagent")
+        }
+    }
+
     // MARK: - Settled elsewhere
 
     func testToolEventsReleaseOnlyRequestsOfTheirAgent() throws {

@@ -39,6 +39,7 @@
 | Session bubbles (**vertical stack above the pet's head, scrollable**, one bubble = one active session) | ✅ | |
 | State aggregation (multiple sessions → single pet, by priority) | ✅ see [hooks-and-priority.md](./hooks-and-priority.md) | |
 | Subagent requests shown on the main session | ✅ Permission requests and questions put the parent session into the waiting state; other subagent events do not create bubbles | |
+| Request queue per session | ✅ Simultaneous requests are answered one after another, oldest first (§3.4.3) | |
 | Click the pet itself → start a new session | ⛔ out of scope (see [architecture.md §12.5](./architecture.md#125-about-free-form-message-input-in-bubbles--a-feature-not-done-in-v01)) | |
 | PermissionRequest decisions (Deny / Handoff / Allow) in the bubble and the notch | ✅ synchronous reply over the hook socket, works across all hosts | |
 | AskUserQuestion answer card in the bubble and the notch | ✅ hook replies with `updatedInput.answers`, works across all hosts | |
@@ -217,7 +218,18 @@ Works across all hosts — iTerm / Apple Terminal / VS Code / Cursor embedded te
 
 The pet animation switches to the `ask-user` state in sync. **This path also works across all hosts** — it does not depend on PTY injection or terminal automation.
 
-#### 3.4.3 About "Free-Form Typing to Claude" and "Click the Pet to Start a New Session"
+#### 3.4.3 Several Requests at Once
+
+When several agents of a session ask at the same time, their permission requests, plans and questions form one queue, and none replaces another:
+
+- The oldest request is shown, in the bubble and in the notch alike. While more are waiting, the card shows its position, such as `1 of 3`; answering it brings up the next one.
+- A request from a subagent names its type, such as `from Explore`.
+- Every answer goes only to the request on the card. Text and selections start empty on each card, and a double-click does not answer the next one.
+- The session keeps the waiting state of the shown request until the queue is empty.
+
+When a request leaves the queue without an answer is described in [architecture.md §7.2](./architecture.md#72-transition-rationale).
+
+#### 3.4.4 About "Free-Form Typing to Claude" and "Click the Pet to Start a New Session"
 
 Two features that might seem obvious are both out of scope:
 

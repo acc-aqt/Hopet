@@ -88,10 +88,13 @@ public struct PendingRequest: Codable, Sendable, Hashable {
     public let content: Content
     /// nil for the main agent.
     public let agentId: String?
+    /// Such as "Explore". Main sessions started with `claude --agent` have a type too, so only `agentId` marks a subagent.
+    public let agentType: String?
 
-    public init(content: Content, agentId: String? = nil) {
+    public init(content: Content, agentId: String? = nil, agentType: String? = nil) {
         self.content = content
         self.agentId = agentId
+        self.agentType = agentType
     }
 
     public var requestId: String {
@@ -196,6 +199,16 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
     public var pendingAskUser: PendingAskUser? {
         guard case let .askUser(question) = pendingRequests.first?.content else { return nil }
         return question
+    }
+
+    /// Position in the queue and the subagent that asked, such as "1 of 3 · from Explore".
+    /// nil when the main agent's request is the only one.
+    public var requestCaption: String? {
+        guard let request = pendingRequests.first else { return nil }
+        let position = pendingRequests.count > 1 ? "1 of \(pendingRequests.count)" : nil
+        let requester = request.agentId == nil ? nil : "from \(request.agentType ?? "a subagent")"
+        let parts = [position, requester].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// The state the main agent's events act on.

@@ -55,7 +55,11 @@ public final class PermissionPrompter {
         from event: StateEvent,
         channel: SocketServer.ClientChannel
     ) {
-        let request = PendingRequest(content: content, agentId: event.agentId)
+        let request = PendingRequest(
+            content: content,
+            agentId: event.agentId,
+            agentType: event.stringValue(forKey: "agent_type")
+        )
         pending[request.requestId] = { data in channel.reply(data) }
         registry.updateRequests(event.sessionId) { $0.append(request) }
         // Its own request proves that the main agent's turn is running, and the turn goes on after the decision.

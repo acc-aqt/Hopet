@@ -196,6 +196,17 @@ public struct SessionBubbleView: View {
         .help("Dismiss this bubble (if the session is still active, it will reappear on the next state change)")
     }
 
+    /// Queue position and requesting subagent, on every card that answers a request.
+    @ViewBuilder
+    private var requestCaption: some View {
+        if let caption = bubble.requestCaption {
+            Text(caption)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
     /// Permission request card (triggered by the PermissionRequest hook).
     private var permissionCard: some View {
         let pp = bubble.pendingPermission!
@@ -215,9 +226,12 @@ public struct SessionBubbleView: View {
             }
 
             // Main title
-            Text("\(bubble.tool.displayName) wants to run this action")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(bubble.tool.displayName) wants to run this action")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                requestCaption
+            }
 
             // Details: never line-limited, since Allow approves the whole input; long input scrolls inside a capped block.
             if !pp.details.isEmpty {
@@ -268,9 +282,12 @@ public struct SessionBubbleView: View {
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Approve this plan?")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Approve this plan?")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    requestCaption
+                }
                 Spacer()
                 handoffXButton { popThen { onResolvePermission("ask", nil) } }
             }
@@ -390,6 +407,7 @@ public struct SessionBubbleView: View {
                     popThen { onResolveAskUser([:], true) }
                 }
             }
+            requestCaption
 
             if let q = current {
                 Text(q.question)

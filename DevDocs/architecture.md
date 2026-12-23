@@ -279,7 +279,7 @@ The declarations live in `Sources/Hopet/Models/`; this section explains only wha
 
 Two fields hold what waits for the user:
 
-- **`pendingRequests`**: the queue of open requests from all agents of the session, oldest first (§7.2). Each `PendingRequest` remembers the `agentId` that asked, nil for the main agent.
+- **`pendingRequests`**: the queue of open requests from all agents of the session, oldest first (§7.2). Each `PendingRequest` remembers the `agentId` that asked, nil for the main agent, and its `agentType` for the label on the card.
 - **`pendingQuestion`**: display-only text from the main agent's `PreToolUse` hook, shown until the structured request arrives (§8.4.2).
 
 `pendingPermission` and `pendingAskUser` are views of the first request in the queue, and `pendingKind` names the card to show:
@@ -363,7 +363,7 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 - **`session_end` is not a transition**: `EventRouter` removes the session from the registry, which retires its bubble and re-aggregates the pet.
 - **Timer-driven changes** (`responding` → `thinking`, `completed` → `idle`) have no hook event and live in the timers, see §7.3.
 
-**Request queue.** Several agents of one session can ask at the same time, so `Session.pendingRequests` keeps all open permission, plan and AskUserQuestion requests in arrival order. The bubble and the notch show the first one; answering it brings up the next.
+**Request queue.** Several agents of one session can ask at the same time, so `Session.pendingRequests` keeps all open permission, plan and AskUserQuestion requests in arrival order. The bubble and the notch show the first one; answering it brings up the next. `Session.requestCaption` is the line on the card that gives the position and the requesting subagent.
 
 - While the queue is not empty, the session shows the waiting state of its first request. `SessionRegistry.updateRequests` owns this rule.
 - Events of the main agent still count during that time, but they only move `stateBehindRequests`. That is the state the session returns to when the queue is empty.

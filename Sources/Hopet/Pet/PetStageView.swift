@@ -298,7 +298,8 @@ public struct PetStageView: View {
             lastAssistantMessage: session.lastAssistantMessage,
             pendingQuestion: session.pendingQuestion,
             pendingAskUser: session.pendingAskUser,
-            pendingPermission: session.pendingPermission
+            pendingPermission: session.pendingPermission,
+            requestCaption: session.requestCaption
         )
     }
 }
