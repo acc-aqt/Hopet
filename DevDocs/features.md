@@ -48,7 +48,7 @@
 | Theme system: built-in Hopi theme, imported GIF themes and Codex pets, one global theme | ✅ | |
 | `.hopettheme` zip distribution | ⛔ | 🗓 v0.3, with zip slip protection |
 | Automatic hook install and refresh at launch + Doctor | ✅ | |
-| Hook uninstall from the UI | ⛔ see §5.2 | 🗓 v0.3 |
+| Hook uninstall and reinstall from the Hooks tab | ✅ see §5.2 | |
 | Listener soft-mute toggle (hook files untouched, events dropped at runtime) | ✅ | |
 | Notification Center banners | ⛔ | 🗓 v0.2 |
 | Sound feedback | ⛔ | 🗓 v0.3 |
@@ -315,11 +315,10 @@ Light / Dark / System. Takes effect immediately and is persisted; see [preferenc
 
 #### 3.6.4 Hooks
 
-- A listener card for Claude: `Listening on` / `Listening off` + `PixelToggle` (soft mute). Off makes `EventRouter` drop events and clears bubbles with no pending item; the hook files are not touched, they are written at launch regardless (§5.1)
-- If the last hook install was refused, a "Hooks not installed" card with the reason
+- A listener card for Claude: `Listening on` / `Listening off` + `PixelToggle` (soft mute). Off makes `EventRouter` drop events and clears bubbles with no pending item; the hook files are not touched
+- A "Claude hooks" card with one button: `Uninstall…` (asks for confirmation) while the hooks are enabled, `Install` after an uninstall (§5.2). This choice and the listener toggle are independent
+- If the last install or uninstall failed, a "Hooks not installed" / "Hooks not uninstalled" card with the reason
 - Hook Doctor: "Run" button + the diagnostic output (§5.4)
-
-There is no install or uninstall button.
 
 #### 3.6.5 Behavior
 
@@ -421,9 +420,9 @@ Matching, validation, storage and rollback rules are in [preferences.md §5.3](.
 
 ### 5.1 First-Time Installation (Claude Code)
 
-There is no install button: Hopet does this at every launch (`SceneRouter.boot()`).
+Hopet does this at every launch (`SceneRouter.boot()`). After an uninstall (§5.2), only step 1 runs.
 
-1. Copy the `hopet-emit` that ships next to the app executable to `~/.hopet/bin/hopet-emit`, replacing the previous copy, and make it executable
+1. Copy the `hopet-emit` that ships next to the app executable to `~/.hopet/bin/hopet-emit`, replacing the previous copy, and make it executable. If the app has none and no copy is installed yet, the hooks are not installed
 2. Compare the hooks in `~/.claude/settings.json` with the ones this version registers (`HookInstaller.isUpToDate`). If they match, stop here: the file is not rewritten
 3. Read `~/.claude/settings.json`. A missing or empty file is treated as `{}` and created on write. If the file exists but is not a JSON object (syntax error, unreadable, top level not an object), **abort**: the file is left byte-for-byte unchanged and the reason is shown in the Hooks tab and in the Doctor output
 4. Back it up next to the original as `settings.hopet.<ISO 8601 timestamp>.bak` (colons replaced by `-`; a counter is added if the name is taken). If the backup fails, **abort** without writing
@@ -433,13 +432,15 @@ A failure never stops the app from launching. The Doctor is not run automaticall
 
 ### 5.2 Uninstallation
 
-Not available in the UI yet, but planned ([architecture.md §13](./architecture.md#13-milestone-roadmap)). `HookInstaller.uninstall(_:)` already removes Hopet's commands, keeps the user's own hooks and makes a backup first, but nothing calls it.
+`Uninstall…` in the Hooks tab removes Hopet's commands from `~/.claude/settings.json` after a backup and keeps the user's own hooks. `HookSetup` then saves the choice as `hooksEnabled` ([preferences.md §4.3](./preferences.md#43-preference-keys)); without that, the next launch would put the hooks back. `Install` in the same place restores the hooks and turns the launch refresh on again. If the settings file cannot be changed, the choice stays as it was and the tab shows the reason.
 
-To uninstall by hand, quit Hopet, delete the commands that contain `/.hopet/bin/hopet-emit` from `~/.claude/settings.json`, and delete `~/.hopet/` (this includes imported themes and settings). Launching Hopet again reinstalls the hooks. To stop Hopet from reacting without removing anything, use the listener toggle (§3.6.4).
+Uninstalling leaves sessions and pending cards alone, so a waiting request can still be answered. It also leaves `~/.hopet/` in place, because Claude sessions that are already running may still call `hopet-emit`.
+
+To remove everything, uninstall the hooks, quit Hopet, end running Claude sessions and delete `~/.hopet/` (this includes imported themes and settings). The saved choice goes with it, so launching Hopet again reinstalls the hooks. To stop Hopet from reacting without removing anything, use the listener toggle (§3.6.4).
 
 ### 5.3 Upgrades
 
-There is no version check. Step 1 of §5.1 replaces `hopet-emit` at every launch, and steps 2–5 replace the hooks when the new version registers different ones, after a backup.
+There is no version check. Step 1 of §5.1 replaces `hopet-emit` at every launch, and steps 2–5 replace the hooks when the new version registers different ones, after a backup. Hooks the user uninstalled stay uninstalled.
 
 ### 5.4 Troubleshooting (Sample HookDoctor Output)
 
@@ -540,7 +541,7 @@ Hopet currently asks for no macOS permission, and Permission / AskUserQuestion a
 | Socket creation fails | No retry; the error is logged and startup stops there, leaving only the menu bar icon and Preferences. Relaunch Hopet |
 | Hook event cannot be decoded | Logged to stderr, that event is dropped and its connection closed; other events are unaffected |
 | `config.json` damaged | Falls back per field, see [preferences.md §4.3](./preferences.md#43-preference-keys) |
-| `~/.claude/settings.json` unreadable | Hooks are not installed and the file is left alone, see §5.1 |
+| `~/.claude/settings.json` unreadable | Hooks are not installed or uninstalled and the file is left alone, see §5.1 and §5.2 |
 | User theme invalid or removed | Skipped with a log warning; if it was active, `hopi.default` becomes active. No alert |
 | Theme image cannot be decoded at runtime | The pet shows nothing in that state |
 | Display configuration changes | Hopet does not react. It clamps the pet window again the next time the window moves or resizes; the notch bar keeps its position until it is turned off and on again or Hopet is relaunched |
@@ -550,7 +551,7 @@ Reacting to display changes and to Low Power Mode is planned, not implemented.
 
 ### 9.2 User-Visible Errors
 
-- A refused hook install is shown in the Hooks tab (§3.6.4); a failed theme import is shown in the import sheet. Other errors only appear in the log
+- A failed hook install or uninstall is shown in the Hooks tab (§3.6.4); a failed theme import is shown in the import sheet. Other errors only appear in the log
 - The Doctor in the Hooks tab covers folders, socket, `hopet-emit` and settings (§5.4); its output can be selected and copied
 - `HopetLog` writes to the macOS unified log (subsystem `com.hopet.app`, visible in Console.app) and event traces to stderr. It writes no log file. The only file in `~/.hopet/logs/` is the opt-in hook debug log described in the [README](../README.md#hook-debug-log)
 

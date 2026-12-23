@@ -1,17 +1,21 @@
 import Foundation
 
-/// Why Hopet refused to touch the Claude settings file. The file is never rewritten in these cases.
+/// Why Hopet did not touch the Claude settings file. The file is never rewritten in these cases.
 public enum HookInstallError: LocalizedError {
     case unreadableSettings(path: String, reason: String)
     case backupFailed(path: String, reason: String)
+    case emitBinaryMissing(path: String)
 
     public var errorDescription: String? {
         switch self {
         case let .unreadableSettings(path, reason):
             return "\(path) could not be read as a JSON object, so Hopet left it unchanged. "
-                + "Fix the file and relaunch Hopet. (\(reason))"
+                + "Fix the file, then relaunch Hopet or repeat the action. (\(reason))"
         case let .backupFailed(path, reason):
             return "Could not back up \(path), so Hopet left it unchanged. (\(reason))"
+        case let .emitBinaryMissing(path):
+            return "hopet-emit is missing at \(path) and next to the app, so the hooks could not run. "
+                + "Reinstall Hopet."
         }
     }
 }
@@ -21,7 +25,7 @@ public final class HookInstaller {
     private let claudeSettings: URL
     private let emitPath: String
 
-    /// Reason the most recent install was refused; `nil` after a successful install. Shown in the Hooks tab and Doctor.
+    /// Reason the most recent install was refused; `nil` after a successful install or uninstall. Shown in Doctor.
     public private(set) var lastInstallFailure: String?
 
     public init(
@@ -91,7 +95,10 @@ public final class HookInstaller {
     @discardableResult
     public func uninstall(_ tool: AITool) throws -> URL {
         switch tool {
-        case .claudeCode: return try uninstallClaude()
+        case .claudeCode:
+            let url = try uninstallClaude()
+            lastInstallFailure = nil
+            return url
         case .custom:     throw NSError(domain: "Hopet.Hook", code: 2,
                                         userInfo: [NSLocalizedDescriptionKey: "custom tool not supported in v0.1"])
         }
@@ -202,6 +209,7 @@ public final class HookInstaller {
 
     // MARK: - Common
 
+    /// Copies the `hopet-emit` that ships with the app into place. An already installed copy is kept when the app has none.
     public func ensureEmitBinary() throws {
         try HopetPaths.ensureDirectories()
         let dst = HopetPaths.emitBinary
@@ -228,6 +236,9 @@ public final class HookInstaller {
             let listing = candidates.map { "  - \($0.path)" }.joined(separator: "\n")
             HopetLog.warn("hopet-emit binary not found.\n\(listing)")
             HopetLog.trace("hopet-emit not found. Looked in:\n\(listing)")
+            guard fm.fileExists(atPath: dst.path) else {
+                throw HookInstallError.emitBinaryMissing(path: dst.path)
+            }
             return
         }
 

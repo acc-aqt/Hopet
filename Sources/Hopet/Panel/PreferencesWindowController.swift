@@ -6,20 +6,20 @@ public final class PreferencesWindowController {
     private var window: NSWindow?
     private let registry: SessionRegistry
     private let themes: ThemeStore
-    private let hookInstaller: HookInstaller
+    private let hookSetup: HookSetup
     private let configStore: ConfigStore
     private let petWindowController: PetWindowController
 
     public init(
         registry: SessionRegistry,
         themes: ThemeStore,
-        hookInstaller: HookInstaller,
+        hookSetup: HookSetup,
         configStore: ConfigStore,
         petWindowController: PetWindowController
     ) {
         self.registry = registry
         self.themes = themes
-        self.hookInstaller = hookInstaller
+        self.hookSetup = hookSetup
         self.configStore = configStore
         self.petWindowController = petWindowController
     }
@@ -33,7 +33,7 @@ public final class PreferencesWindowController {
         let view = PreferencesView(
             registry: registry,
             themes: themes,
-            hookInstaller: hookInstaller,
+            hookSetup: hookSetup,
             configStore: configStore,
             petWindowController: petWindowController
         )

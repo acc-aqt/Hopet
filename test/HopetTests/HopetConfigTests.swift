@@ -62,6 +62,21 @@ final class HopetConfigTests: XCTestCase {
         }
     }
 
+    func testUninstalledHooksChoiceRoundTrips() throws {
+        let config = HopetConfig(hooksEnabled: false)
+        let decoded = try JSONDecoder().decode(HopetConfig.self, from: JSONEncoder().encode(config))
+        XCTAssertFalse(decoded.hooksEnabled)
+    }
+
+    func testMissingOrInvalidHooksEnabledMeansEnabledAndKeepsTheRest() throws {
+        for field in ["", #","hooksEnabled":"no""#, #","hooksEnabled":null"#] {
+            let config = try decode(#"{"version":1,"appearance":"dark","listeners":{"claudeCode":false}\#(field)}"#)
+            XCTAssertTrue(config.hooksEnabled, field)
+            XCTAssertEqual(config.appearance, .dark, field)
+            XCTAssertFalse(config.listeners.claudeCode, field)
+        }
+    }
+
     func testUnknownVersionYieldsFullDefaults() throws {
         let config = try decode("""
         {"version":2,"appearance":"dark","activeThemeId":"custom.theme","listeners":{"claudeCode":false},"petPosition":[120,340]}
