@@ -195,6 +195,26 @@ for path in allowedKeys {
     }
 }
 
+// MARK: - Stop hook: background tasks
+//
+// Hopet removes subagents that are missing from this list. Only the end of a main turn needs it, and tasks also carry
+// descriptions and commands, so it is not part of allowedKeys. See architecture.md §8.4.3.
+
+let allowedBackgroundTaskKeys = ["id", "type", "status"]
+/// Keeps the frame below the 1 MiB cap. A longer list is left out, because a shortened one would report agents as gone.
+let maxBackgroundTasks = 200
+
+if eventRaw == "stop",
+   let tasks = hookJson["background_tasks"] as? [[String: Any]], tasks.count <= maxBackgroundTasks {
+    safePayload["background_tasks"] = tasks.map { task in
+        var safeTask: [String: String] = [:]
+        for key in allowedBackgroundTaskKeys {
+            if let text = task[key] as? String { safeTask[key] = String(text.prefix(256)) }
+        }
+        return safeTask
+    }
+}
+
 // MARK: - Stop hook: extract last assistant message
 //
 // When the Stop hook fires, send the opening of Claude's reply for this turn to Hopet so the default bubble's second line can show it.

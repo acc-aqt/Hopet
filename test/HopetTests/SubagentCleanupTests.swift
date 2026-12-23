@@ -78,6 +78,72 @@ final class SubagentCleanupTests: XCTestCase {
         XCTAssertNil(registry.session("stale"))
     }
 
+    /// Ends the main turn. `tasks` maps the ids of Claude's background tasks to their types; nil sends no list.
+    private func endTurn(tasks: [String: String]?) throws {
+        let list = tasks?.map { ["id": $0.key, "type": $0.value, "status": "running"] }
+        try send(.stop, payload: list.map { ["background_tasks": $0] } ?? [:])
+    }
+
+    // MARK: - End of the main turn
+
+    func testEndOfTurnRemovesRunningAgentsMissingFromTheBackgroundTasks() throws {
+        try send(.userPrompt)
+        for id in ["lost", "listed", "finished"] { try send(.subagentStart, agent: id, secondsAgo: 60) }
+        try send(.subagentStop, agent: "finished", secondsAgo: 30)
+
+        try endTurn(tasks: ["listed": "subagent", "task-001": "shell"])
+        XCTAssertEqual(rows, ["listed", "finished ✓"])
+
+        try endTurn(tasks: [:])
+        XCTAssertEqual(rows, ["finished ✓"])
+
+        try send(.preToolUse, agent: "lost")
+        XCTAssertEqual(rows, ["lost", "finished ✓"])
+    }
+
+    func testOnlyAMainTurnEndWithATaskListRemovesAgents() throws {
+        try send(.userPrompt)
+        for id in ["a", "b"] { try send(.subagentStart, agent: id, secondsAgo: 60) }
+
+        try endTurn(tasks: nil)
+        XCTAssertEqual(rows, ["a", "b"])
+
+        try send(.subagentStop, agent: "b", payload: ["background_tasks": [Any]()])
+        try send(.stop, agent: "b", payload: ["background_tasks": [Any]()])
+        XCTAssertEqual(rows, ["a", "b ✓"])
+    }
+
+    /// The hook takes its list before `hopet-emit` waits for the transcript, so it can miss an agent that is starting.
+    func testEndOfTurnKeepsAnAgentThatHasJustStarted() throws {
+        try send(.userPrompt)
+        try send(.subagentStart, agent: "old", secondsAgo: 60)
+        try send(.subagentStart, agent: "new", secondsAgo: 5)
+
+        try endTurn(tasks: [:])
+        XCTAssertEqual(rows, ["new"])
+    }
+
+    func testEndOfTurnKeepsAnAgentThatWaitsForTheUser() throws {
+        try send(.userPrompt)
+        let hook = try askPermission(agent: "a", secondsAgo: 60)
+
+        try endTurn(tasks: [:])
+        XCTAssertEqual(rows, ["a"])
+        XCTAssertEqual(hook.outcome(), .waiting)
+    }
+
+    /// It is not documented that the task id of a teammate is its agent id.
+    func testUnknownTeammateInTheTaskListPreventsTheCleanup() throws {
+        try send(.userPrompt)
+        for id in ["teammate", "lost"] { try send(.subagentStart, agent: id, secondsAgo: 60) }
+
+        try endTurn(tasks: ["task-007": "teammate"])
+        XCTAssertEqual(rows, ["teammate", "lost"])
+
+        try endTurn(tasks: ["teammate": "teammate"])
+        XCTAssertEqual(rows, ["teammate"])
+    }
+
     // MARK: - No events for 10 minutes
 
     func testQuietAgentIsRemovedWhileItsSessionStaysActive() async throws {

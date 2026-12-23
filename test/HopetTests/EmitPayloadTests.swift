@@ -65,6 +65,41 @@ final class EmitPayloadTests: XCTestCase {
         XCTAssertEqual(payload.keys.sorted(), ["agent_id", "agent_type", "session_id"])
     }
 
+    /// Descriptions and commands of background tasks stay out of the app.
+    func testStopForwardsOnlyIdTypeAndStatusOfBackgroundTasks() throws {
+        let payload = try emittedPayload(for: ["session_id": "main", "background_tasks": [
+            ["id": "a5e02fe2f8facbb9b", "type": "subagent", "status": "running",
+             "description": "secret task", "agent_type": "general-purpose"],
+            ["id": "task-001", "type": "shell", "status": "running", "description": "tail logs", "command": "tail -f x"],
+            ["id": String(repeating: "x", count: 300), "type": "MCP task", "server": "s", "tool": "t", "name": "n"],
+        ]], event: "stop")
+
+        XCTAssertEqual(payload.keys.sorted(), ["background_tasks", "session_id"])
+        XCTAssertEqual(payload["background_tasks"] as? [[String: String]], [
+            ["id": "a5e02fe2f8facbb9b", "type": "subagent", "status": "running"],
+            ["id": "task-001", "type": "shell", "status": "running"],
+            ["id": String(repeating: "x", count: 256), "type": "MCP task"],
+        ])
+    }
+
+    /// An empty list means that no agent is left; a missing one says nothing about the agents.
+    func testStopForwardsAnEmptyBackgroundTaskList() throws {
+        let empty = try emittedPayload(for: ["session_id": "main", "background_tasks": [Any]()], event: "stop")
+        XCTAssertEqual((empty["background_tasks"] as? [Any])?.count, 0)
+    }
+
+    func testStopLeavesOutAMissingBackgroundTaskList() throws {
+        let payload = try emittedPayload(for: ["session_id": "main"], event: "stop")
+        XCTAssertNil(payload["background_tasks"])
+    }
+
+    /// A shortened list would look as if the other agents were gone, and a frame over 1 MiB would lose the whole event.
+    func testStopLeavesOutAnOversizedBackgroundTaskList() throws {
+        let tasks = (0..<201).map { ["id": "task-\($0)", "type": "shell", "status": "running"] }
+        let payload = try emittedPayload(for: ["session_id": "main", "background_tasks": tasks], event: "stop")
+        XCTAssertEqual(payload.keys.sorted(), ["session_id"])
+    }
+
     /// `claude --agent <name>` sends the agent type for the main session too.
     func testAgentTypeWithoutAgentIdIsNotMarked() throws {
         let envelope = try emittedEnvelope(for: ["session_id": "main", "agent_type": "security-reviewer"])
@@ -74,12 +109,12 @@ final class EmitPayloadTests: XCTestCase {
         XCTAssertEqual(payload["agent_type"] as? String, "security-reviewer")
     }
 
-    private func emittedPayload(for hook: [String: Any]) throws -> [String: Any] {
-        try XCTUnwrap(emittedEnvelope(for: hook)["payload"] as? [String: Any])
+    private func emittedPayload(for hook: [String: Any], event: String = "session_start") throws -> [String: Any] {
+        try XCTUnwrap(emittedEnvelope(for: hook, event: event)["payload"] as? [String: Any])
     }
 
-    private func emittedEnvelope(for hook: [String: Any]) throws -> [String: Any] {
-        try EmitProcess.run(home: home, payload: JSONSerialization.data(withJSONObject: hook),
+    private func emittedEnvelope(for hook: [String: Any], event: String = "session_start") throws -> [String: Any] {
+        try EmitProcess.run(home: home, event: event, payload: JSONSerialization.data(withJSONObject: hook),
                             environment: ["HOPET_EMIT_DEBUG": "1"])
         return try loggedEnvelope()
     }

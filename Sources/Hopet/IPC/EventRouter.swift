@@ -173,6 +173,25 @@ public final class EventRouter {
         }
     }
 
+    /// `hopet-emit` waits up to 5 s for the transcript before it sends the stop, so the task list is older than the
+    /// event and can miss agents that started in the meantime.
+    private static let backgroundTaskListMaxAge: TimeInterval = 10
+
+    /// At the end of a main turn, Claude reports all tasks that go on in the background. A missing list says nothing
+    /// about the agents, an empty one means that none is left. See architecture.md §7.4.
+    private static func removeSubagentsMissingFromBackgroundTasks(_ event: StateEvent, in session: inout Session) {
+        guard let tasks = event.anyValue(forKey: "background_tasks") as? [[String: Any]] else { return }
+        let taskIds = Set(tasks.compactMap { $0["id"] as? String })
+        // It is not documented that the task id of a teammate is its agent id. If one matches no agent, any row could be it.
+        let agentIds = Set(session.subagents.map(\.id))
+        let teammateIds = tasks.filter { $0["type"] as? String == "teammate" }.compactMap { $0["id"] as? String }
+        guard agentIds.isSuperset(of: teammateIds) else { return }
+
+        session.removeLostSubagents {
+            !taskIds.contains($0.id) && event.timestamp.timeIntervalSince($0.startedAt) > backgroundTaskListMaxAge
+        }
+    }
+
     /// Claude Code also runs UserPromptSubmit when a background agent reports back to its session.
     private static func isBackgroundTaskReport(_ prompt: String) -> Bool {
         prompt.hasPrefix("<task-notification>")
@@ -287,6 +306,7 @@ public final class EventRouter {
                        ?? "Claude is waiting for your answer"
                 s.pendingQuestion = q
             case .stop:
+                Self.removeSubagentsMissingFromBackgroundTasks(event, in: &s)
                 // hopet-emit has already extracted the last assistant text from the transcript and truncated it to 120 characters;
                 // store it on the session for the default bubble's second line. An empty string counts as missing and becomes nil.
                 if let msg = event.stringValue(forKey: "assistant_message") {

@@ -417,7 +417,19 @@ A request never waits unseen:
 - `user_prompt` removes finished agents. Claude Code runs `UserPromptSubmit` also when a background agent reports back to its session; such a prompt starts with `<task-notification>` and removes nothing, or finished agents would vanish as soon as they report.
 - `session_start` empties the list, except after a compaction (`source` is `compact`), which continues the same session while background agents keep working.
 
-**Lost stop events.** An agent whose stop never arrives, for example because it was killed, would stay in the list as running forever. A running agent is therefore removed after 10 minutes without events.
+**Lost stop events.** An agent whose stop never arrives, for example because it was killed, would stay in the list as running forever. A running agent is therefore removed in two cases:
+
+- **At the end of a main turn**, when it is missing from the `background_tasks` of the `Stop` hook. The ids of background subagents there are their agent ids; this was checked with Claude Code 2.1.357, because the hook documentation does not say so. An empty list means that no agent is left. Without a list, nothing is removed.
+- **After 10 minutes without events**, whatever the main agent does (§7.3). This is the fallback for sessions whose main turn does not end.
+
+Details of the turn end:
+
+- Only the `Stop` of the main agent counts. `SubagentStop` has the same list, but still names the stopping agent as running. `StopFailure` has none.
+- An agent that started less than 10 seconds before the event is kept. `hopet-emit` waits up to 5 seconds for the transcript, so the list is older than the event and can miss an agent that has just started.
+- The list also names shell commands and other tasks, whose ids match no agent. In-process teammates have the type `teammate`, and it is not documented whether their task id is the agent id. If a listed teammate matches no known agent, any row could be that teammate, so nothing is removed and the 10-minute fallback has to do.
+- Whether the list names nested agents was not checked. If it does not, a nested agent leaves the list at the end of the main turn and returns with its next event.
+
+For both cases:
 
 - An agent with an open request is never removed: its hook is still connected and it waits for the user. Once the request is settled, its 10 minutes start again.
 - Finished agents are not affected.
@@ -515,7 +527,8 @@ The decision of "which hook maps to which event" lives in these flags inside set
 `hopet-emit` copies only allow-listed fields of the Claude hook stdin into `StateEvent.payload` and drops everything else, to reduce exposure of sensitive data (§10.3). The list is owned by `allowedKeys` in `Sources/hopet-emit/main.swift`.
 
 - String values are cut to 256 characters. Dotted entries such as `tool_input.command` are copied as separate, equally cut fields. The nested `tool_input` object is passed whole, because the permission card must not be limited to 256 characters (its own limits are in [features.md §3.4.1](./features.md#341-permissionrequest-auto-expand)) and the AskUserQuestion card needs the full question list.
-- `agent_id` and `agent_type` are included so Hopet can tell which agent sent an event (§7.4). An agent's report (`last_assistant_message`) and the `background_tasks` of `SubagentStop` are not.
+- `agent_id` and `agent_type` are included so Hopet can tell which agent sent an event (§7.4). An agent's report (`last_assistant_message`) is not.
+- `background_tasks` is not in the list either: `hopet-emit` adds it itself, only for the `Stop` hook and only with the `id`, `type` and `status` of each task. Descriptions and commands are dropped. A list of more than 200 tasks is left out as a whole to keep the frame below 1 MiB (`FrameCodec.maxPayloadBytes`), because a shortened list would report agents as gone.
 - `assistant_message` is not in the list: `hopet-emit` adds it itself for the `Stop` hook, from stdin or from the transcript.
 
 ### 8.5 Codex Hooks (removed)
