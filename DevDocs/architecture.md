@@ -125,8 +125,8 @@ Permission requests and AskUserQuestion use the same path, but the connection st
 ### 4.3 Build and Release
 
 - **Toolchain**: Swift 5.10+ with SwiftPM; the Command Line Tools are enough. A universal binary needs a full Xcode install.
-- **Packaging**: `scripts/build-release.sh` builds `dist/Hopet.app` and a `.dmg`. CI only builds and tests; it produces no artifacts, and no release is published yet (see the [README](../README.md#install)).
-- **Code signing**: no Apple Developer ID; the script signs ad hoc (`codesign --sign -`) and the app is not notarized. Gatekeeper therefore blocks the first launch; the workaround is in the [README](../README.md#build-from-source).
+- **Packaging**: `scripts/build-release.sh` builds `dist/Hopet.app` and a `.dmg`. CI only builds and tests; it produces no artifacts. Releases are built locally with `--universal` and uploaded by hand to GitHub Releases, with a SHA-256 checksum.
+- **Code signing**: no Apple Developer ID; the script signs ad hoc (`codesign --sign -`) and the app is not notarized. Gatekeeper therefore blocks the first launch; the workaround is in the [README](../README.md#install).
 - **Homebrew distribution** (v0.2+, not implemented): possibly maintain our own tap (`brew install --cask <user>/hopet/hopet`) as circumstances allow. **No commitment to getting into the official Homebrew cask repository** — the official cask acceptance rules for unsigned apps keep changing, and acceptance depends on the signing/notarization status at that time.
 - **Auto-update** (v0.2+, not implemented): Sparkle 2 (note: the Sparkle update flow for unsigned apps requires additional EdDSA signing configuration instead of code signing).
 

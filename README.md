@@ -202,8 +202,23 @@ exact animation shipped with the app.
 
 ## Install
 
-This fork does not publish release builds yet. Build from source (see
-below) on any Mac running macOS 14 or later.
+This is a Claude-only, privacy-focused fork of
+[BinaryFroggy/Hopet](https://github.com/BinaryFroggy/Hopet). It replaces
+the original app: both use `~/.hopet/`, so do not run them side by side.
+
+1. Download the latest `Hopet-<version>.dmg` from the
+   [Releases page](https://github.com/acc-aqt/Hopet/releases). It needs
+   macOS 14 or later and contains both Apple Silicon and Intel builds; the
+   Intel build is untested.
+2. Open the DMG and drag **Hopet** to **Applications**.
+3. Open Hopet. macOS blocks it, because the app is not notarized by Apple.
+   Close the message, go to **System Settings → Privacy & Security**,
+   scroll down, and click **Open Anyway** next to the note about Hopet.
+   You only need to do this once per downloaded version.
+
+Each release lists the SHA-256 checksum of its DMG; compare it with
+`shasum -a 256 <file>`. Hopet does not check for updates. To hear about
+new versions, choose **Watch → Custom → Releases** on GitHub.
 
 On first launch the app installs its Claude Code hooks and copies the
 `hopet-emit` helper to `~/.hopet/bin/`. The merge is non-destructive
@@ -255,10 +270,8 @@ swift run hopet-emit --help      # inspect the CLI helper's flags
 
 To package an app bundle, run `scripts/build-release.sh`. It writes an
 ad-hoc signed `dist/Hopet.app` and `dist/Hopet-<version>.dmg` for the
-host architecture (`--universal` needs a full Xcode install). Because
-the app has no Developer ID signature, macOS blocks the first launch;
-right-click the app → **Open**, or run
-`xattr -dr com.apple.quarantine /Applications/Hopet.app`.
+host architecture (`--universal` builds for Apple Silicon and Intel, and
+needs a full Xcode install).
 
 ## Architecture & protocol
 

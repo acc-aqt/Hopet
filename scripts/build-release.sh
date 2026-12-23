@@ -15,7 +15,7 @@
 # this requires a full Xcode install, not just Command Line Tools.
 #
 # The .app bundle is ad-hoc signed (no Apple Developer ID required). Users
-# will see Gatekeeper warnings on first launch — see "Build from source"
+# will see Gatekeeper warnings on first launch — see "Install"
 # of README.md for the workaround.
 
 set -euo pipefail
@@ -158,3 +158,4 @@ echo "==> Done"
 echo "    App:  $APP"
 echo "    DMG:  $DMG"
 ls -lh "$DMG"
+echo "    SHA-256: $(shasum -a 256 "$DMG" | cut -d' ' -f1)"
