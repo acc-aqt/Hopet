@@ -217,6 +217,10 @@ the original app: both use `~/.hopet/`, so do not run them side by side.
    the note about Hopet.
    You only need to do this once per downloaded version.
 
+To update, quit Hopet before you replace it, then repeat step 3. If
+**Open Anyway** does nothing, force quit Hopet in Activity Monitor and
+open it again.
+
 Each release lists the SHA-256 checksum of its DMG; compare it with
 `shasum -a 256 <file>`. Hopet does not check for updates. To hear about
 new versions, choose **Watch → Custom → Releases** on GitHub.
