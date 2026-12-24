@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 
 /// Handles the two synchronously suspended hook reply paths:
@@ -6,18 +7,29 @@ import Foundation
 ///   2. PermissionRequest (tool_name == "AskUserQuestion") -> user fills in answers in the bubble -> reply
 ///      `{behavior:"allow", updatedInput:{...original tool_input, answers:{...}}}`.
 ///
-/// Both paths share one `pending: requestId -> reply` table, distinguished by separate enqueue/resolve entry points.
+/// Both paths share one `pending: requestId -> reply` table and the session's request queue (architecture.md §7.2),
+/// distinguished by separate enqueue/resolve entry points.
 ///
 /// No timeout on either side: if the user doesn't click, the bubble stays and hopet-emit keeps waiting (architecture.md §8.2).
 /// After the user allows/denies in the terminal, Claude fires PostToolUse / PostToolUseFailure,
-/// and EventRouter calls `cancelPending(sessionId:)` on those events to clear the corresponding bubble.
+/// and EventRouter calls `releaseRequests(sessionId:agentId:)` on those events to clear the corresponding card.
 @MainActor
 public final class PermissionPrompter {
     private unowned let registry: SessionRegistry
-    private var pending: [String: @Sendable (Data?) -> Void] = [:]
+    private struct OpenReply {
+        let sessionId: String
+        let send: @Sendable (Data?) -> Void
+    }
+    private var pending: [String: OpenReply] = [:]
+    private var removals: AnyCancellable?
 
     public init(registry: SessionRegistry) {
         self.registry = registry
+        // Every removal goes through the registry, so no caller has to hand the requests back itself.
+        removals = registry.mutations.sink { [weak self] mutation in
+            guard case let .removed(sessionId, _) = mutation else { return }
+            self?.handBackRequests(ofRemovedSession: sessionId)
+        }
     }
 
     // MARK: - Permission (regular tool calls)
@@ -45,21 +57,35 @@ public final class PermissionPrompter {
             return String(trimmed.prefix(16_384))
         }()
 
-        pending[requestId] = { data in channel.reply(data) }
-        registry.patch(event.sessionId) { s in
-            s.pendingPermission = PendingPermission(
-                requestId: requestId,
-                toolName: toolName,
-                details: details,
-                plan: plan
-            )
-        }
+        let permission = PendingPermission(requestId: requestId, toolName: toolName, details: details, plan: plan)
+        append(.permission(permission), from: event, channel: channel)
+    }
 
-        registerDisconnectCleanup(channel: channel, sessionId: event.sessionId, requestId: requestId)
+    private func append(
+        _ content: PendingRequest.Content,
+        from event: StateEvent,
+        channel: SocketServer.ClientChannel
+    ) {
+        let request = PendingRequest(
+            content: content,
+            agentId: event.agentId,
+            agentType: event.stringValue(forKey: "agent_type")
+        )
+        pending[request.requestId] = OpenReply(sessionId: event.sessionId) { data in channel.reply(data) }
+        registry.updateRequests(event.sessionId) { $0.append(request) }
+        // Its own request proves that the main agent's turn is running, and the turn goes on after the decision.
+        if request.agentId == nil {
+            registry.transition(sessionId: event.sessionId, to: .responding)
+        }
+        registerDisconnectCleanup(channel: channel, sessionId: event.sessionId, requestId: request.requestId)
+    }
+
+    private func removeRequest(_ requestId: String, sessionId: String) {
+        registry.updateRequests(sessionId) { $0.removeAll { $0.requestId == requestId } }
     }
 
     /// hopet-emit died before the user answered (typical: a terminal deny in cc kills the child process) => clear the bubble proactively.
-    /// Sends no reply; only clears the pending table + moves the state machine out of the permissionPrompt/askUser substate so no stale UI is left.
+    /// Sends no reply; only drops the request, wherever it is in the queue, so no stale UI is left.
     /// `[weak self]` captures a var, which can't go straight into a @Sendable Task closure; rebind it to a let constant first.
     private func registerDisconnectCleanup(
         channel: SocketServer.ClientChannel,
@@ -74,30 +100,13 @@ public final class PermissionPrompter {
         }
     }
 
-    /// Picks the state machine event matching the cleared pending kind:
-    /// - permission path -> `.postToolUse`, so `permissionPrompt` returns to the previous state.
-    /// - askUser path -> `.askUserResolved`, so `askUser` returns to `responding`.
-    /// The state machine table has no `(.askUser, .postToolUse)`; using `.postToolUse` everywhere would freeze the pet animation on the askUser path.
     private func handlePeerDisconnect(sessionId: String, requestId: String) {
         guard pending.removeValue(forKey: requestId) != nil else { return }
         let sid = sessionId.hopetShortId
         let rid = requestId.hopetShortId
         HopetLog.trace("peer-disconnect", "sid=\(sid) reqId=\(rid) (emit died before user answered)")
 
-        let wasAskUser = registry.session(sessionId)?.pendingAskUser?.requestId == requestId
-        registry.patch(sessionId) { s in
-            if s.pendingPermission?.requestId == requestId {
-                s.pendingPermission = nil
-            }
-            if s.pendingAskUser?.requestId == requestId {
-                s.pendingAskUser = nil
-            }
-        }
-        let advanceEvent: EventKind = wasAskUser ? .askUserResolved : .postToolUse
-        if let current = registry.session(sessionId)?.currentState,
-           let next = SessionStateMachine.nextState(from: current, event: advanceEvent) {
-            registry.transition(sessionId: sessionId, to: next)
-        }
+        removeRequest(requestId, sessionId: sessionId)
     }
 
     /// Called after the user clicks a decision in the bubble. decision is one of {"allow", "deny", "ask"}.
@@ -109,36 +118,15 @@ public final class PermissionPrompter {
         guard let reply = pending.removeValue(forKey: requestId) else {
             // Already cancelled or disconnected; only the UI needs clearing.
             HopetLog.trace("resolve", "STALE sid=\(sid) reqId=\(rid) decision=\(decision)")
-            registry.patch(sessionId) { s in
-                if s.pendingPermission?.requestId == requestId {
-                    s.pendingPermission = nil
-                }
-            }
-            advancePastPermission(sessionId: sessionId)
+            removeRequest(requestId, sessionId: sessionId)
             return
         }
         HopetLog.trace("resolve", "sid=\(sid) reqId=\(rid) decision=\(decision)")
         let payload = PermissionResponse(requestId: requestId, decision: decision, reason: reason)
-        reply(encodeResponse(payload))
+        reply.send(encodeResponse(payload))
 
-        registry.patch(sessionId) { s in
-            if s.pendingPermission?.requestId == requestId {
-                s.pendingPermission = nil
-            }
-        }
-        advancePastPermission(sessionId: sessionId)
-    }
-
-    /// A decision in the bubble ends the permission interaction; optimistically move permissionPrompt -> responding so the animation resumes immediately.
-    /// Don't wait for Claude's remote PostToolUse: host hook behavior is inconsistent on the deny path, and on the allow path PostToolUse
-    /// may arrive late; (.responding, .postToolUse) -> nil in the state machine keeps it idempotent when the real frame arrives.
-    /// Parallels resolveAskUser's optimistic switch back via askUserResolved.
-    private func advancePastPermission(sessionId: String) {
-        guard let session = registry.session(sessionId),
-              let next = SessionStateMachine.nextState(from: session.currentState, event: .postToolUse) else {
-            return
-        }
-        registry.transition(sessionId: sessionId, to: next)
+        // Don't wait for Claude's PostToolUse to move on: it may come late or never.
+        removeRequest(requestId, sessionId: sessionId)
     }
 
     // MARK: - AskUserQuestion (elicitation)
@@ -154,18 +142,12 @@ public final class PermissionPrompter {
         let questions = parseQuestions(toolInputDict["questions"])
         let originalJSON = (try? JSONSerialization.data(withJSONObject: toolInputDict, options: [])) ?? Data()
 
-        // Also clear the simple pendingQuestion set earlier by the fire-and-forget PreToolUse, to avoid conflicting bubble content.
-        pending[requestId] = { data in channel.reply(data) }
-        registry.patch(event.sessionId) { s in
-            s.pendingQuestion = nil
-            s.pendingAskUser = PendingAskUser(
-                requestId: requestId,
-                questions: questions,
-                originalToolInputJSON: originalJSON
-            )
+        // The structured request replaces the display-only question set earlier by the main agent's PreToolUse.
+        if event.agentId == nil {
+            registry.patch(event.sessionId) { $0.pendingQuestion = nil }
         }
-
-        registerDisconnectCleanup(channel: channel, sessionId: event.sessionId, requestId: requestId)
+        let question = PendingAskUser(requestId: requestId, questions: questions, originalToolInputJSON: originalJSON)
+        append(.askUser(question), from: event, channel: channel)
     }
 
     /// The user submits answers. answers looks like `{ "question text": "answer" }`, mapped in questions order.
@@ -175,11 +157,7 @@ public final class PermissionPrompter {
         let rid = requestId.hopetShortId
         guard let reply = pending.removeValue(forKey: requestId) else {
             HopetLog.trace("askuser", "STALE sid=\(sid) reqId=\(rid) cancel=\(cancel)")
-            registry.patch(sessionId) { s in
-                if s.pendingAskUser?.requestId == requestId {
-                    s.pendingAskUser = nil
-                }
-            }
+            removeRequest(requestId, sessionId: sessionId)
             return
         }
 
@@ -187,10 +165,10 @@ public final class PermissionPrompter {
         if cancel {
             HopetLog.trace("askuser", "resolve sid=\(sid) reqId=\(rid) decision=ask(cancel)")
             response = PermissionResponse(requestId: requestId, decision: "ask")
-        } else if let pending = registry.session(sessionId)?.pendingAskUser,
-                  pending.requestId == requestId {
+        } else if case let .askUser(question) = registry.session(sessionId)?.pendingRequests
+            .first(where: { $0.requestId == requestId })?.content {
             HopetLog.trace("askuser", "resolve sid=\(sid) reqId=\(rid) decision=allow answers=\(answers.count)")
-            let merged = mergeAnswers(into: pending.originalToolInputJSON, answers: answers)
+            let merged = mergeAnswers(into: question.originalToolInputJSON, answers: answers)
             response = PermissionResponse(
                 requestId: requestId,
                 decision: "allow",
@@ -201,52 +179,38 @@ public final class PermissionPrompter {
             response = PermissionResponse(requestId: requestId, decision: "deny", reason: "Stale request")
         }
 
-        reply(encodeResponse(response))
+        reply.send(encodeResponse(response))
 
-        registry.patch(sessionId) { s in
-            if s.pendingAskUser?.requestId == requestId {
-                s.pendingAskUser = nil
-            }
-        }
-
-        // Optimistically switch back to responding: answering in the bubble counts as askUser resolved, without waiting for the
-        // ask_user_resolved frame delivered by the remote PostToolUse. Otherwise, when the hook is missed / the host has no PostToolUse (e.g. manual triggering),
-        // the pet would get stuck in the ask-user animation. (.responding, .askUserResolved) -> nil in the state machine,
-        // so the remote frame arriving later is a no-op, idempotent.
-        if let session = registry.session(sessionId),
-           let next = SessionStateMachine.nextState(from: session.currentState, event: .askUserResolved) {
-            registry.transition(sessionId: sessionId, to: next)
-        }
+        // Don't wait for the ask_user_resolved frame of Claude's PostToolUse: it may come late or never.
+        removeRequest(requestId, sessionId: sessionId)
     }
 
     // MARK: - External resolution
 
-    /// Called by EventRouter on postToolUse / error / stopFailure / askUserResolved and before a session is removed:
-    /// it means the pending decision on that session was already handled externally (terminal UI / Claude itself),
-    /// so Hopet only needs to clear the pending table entry + the pending-decision markers on the bubble.
+    /// Called by EventRouter when an agent's event shows that its requests were settled elsewhere (terminal UI / Claude itself).
+    /// Requests of other agents stay open. `agentId` is nil for the main agent.
+    public func releaseRequests(sessionId: String, agentId: String?) {
+        let released = registry.session(sessionId)?.pendingRequests.filter { $0.agentId == agentId } ?? []
+        for request in released { handBack(request.requestId) }
+        registry.updateRequests(sessionId) { $0.removeAll { $0.agentId == agentId } }
+        if agentId == nil {
+            registry.patch(sessionId) { $0.pendingQuestion = nil }
+        }
+    }
+
+    private func handBackRequests(ofRemovedSession sessionId: String) {
+        for (requestId, reply) in pending where reply.sessionId == sessionId {
+            handBack(requestId)
+        }
+    }
+
     /// Calling reply(nil) makes SocketServer close the fd, which both frees resources and lets hopet-emit's
     /// blocking read hit EOF, output `{}` and exit.
-    public func cancelPending(sessionId: String) {
-        guard let session = registry.session(sessionId) else { return }
-        // Return early when nothing is pending, so every postToolUse / error doesn't trigger registry.patch and a full-tree re-render.
-        guard session.pendingPermission != nil
-            || session.pendingAskUser != nil
-            || session.pendingQuestion != nil else { return }
-
-        let sid = sessionId.hopetShortId
-        if let pp = session.pendingPermission, let reply = pending.removeValue(forKey: pp.requestId) {
-            HopetLog.trace("auto-cancel", "sid=\(sid) reqId=\(pp.requestId.hopetShortId) (resolved externally)")
-            reply(nil)
-        }
-        if let pa = session.pendingAskUser, let reply = pending.removeValue(forKey: pa.requestId) {
-            HopetLog.trace("auto-cancel", "sid=\(sid) reqId=\(pa.requestId.hopetShortId) (resolved externally)")
-            reply(nil)
-        }
-        registry.patch(sessionId) { s in
-            s.pendingPermission = nil
-            s.pendingAskUser = nil
-            s.pendingQuestion = nil
-        }
+    private func handBack(_ requestId: String) {
+        guard let reply = pending.removeValue(forKey: requestId) else { return }
+        HopetLog.trace("auto-cancel",
+            "sid=\(reply.sessionId.hopetShortId) reqId=\(requestId.hopetShortId) (handed back)")
+        reply.send(nil)
     }
 
     // MARK: - Helpers

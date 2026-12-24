@@ -15,6 +15,8 @@ public struct SessionBubble: Identifiable, Sendable {
     public var pendingQuestion: String?
     public var pendingAskUser: PendingAskUser?
     public var pendingPermission: PendingPermission?
+    /// `Session.requestCaption` of the shown request.
+    public var requestCaption: String?
 
     public init(
         id: String,
@@ -26,7 +28,8 @@ public struct SessionBubble: Identifiable, Sendable {
         lastAssistantMessage: String? = nil,
         pendingQuestion: String? = nil,
         pendingAskUser: PendingAskUser? = nil,
-        pendingPermission: PendingPermission? = nil
+        pendingPermission: PendingPermission? = nil,
+        requestCaption: String? = nil
     ) {
         self.id = id
         self.tool = tool
@@ -38,5 +41,11 @@ public struct SessionBubble: Identifiable, Sendable {
         self.pendingQuestion = pendingQuestion
         self.pendingAskUser = pendingAskUser
         self.pendingPermission = pendingPermission
+        self.requestCaption = requestCaption
+    }
+
+    /// Identity of the shown request card; nil when no request is open.
+    public var requestId: String? {
+        pendingPermission?.requestId ?? pendingAskUser?.requestId
     }
 }

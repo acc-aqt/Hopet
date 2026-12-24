@@ -30,6 +30,13 @@ struct NotchCardHeader: View {
     }
 }
 
+private extension Session {
+    /// Second header line of the cards that answer a request.
+    var requestSubtitle: String {
+        [requestCaption, displayTitle].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
 // MARK: - PermissionCard
 
 struct NotchPermissionCard: View {
@@ -42,7 +49,7 @@ struct NotchPermissionCard: View {
             NotchCardHeader(
                 accent: .orange,
                 title: "Permission · \(pending.toolName)",
-                subtitle: session.displayTitle
+                subtitle: session.requestSubtitle
             )
 
             if pending.details.isEmpty {
@@ -78,7 +85,7 @@ struct NotchPlanApprovalCard: View {
             NotchCardHeader(
                 accent: Color(red: 0.49, green: 0.78, blue: 0.96),
                 title: "Plan Review",
-                subtitle: session.displayTitle
+                subtitle: session.requestSubtitle
             )
 
             ScrollView {
@@ -182,7 +189,7 @@ struct NotchAskUserCard: View {
     }
 
     private var pageIndicator: String {
-        questions.count > 1 ? "Question \(index + 1) / \(questions.count) · \(session.displayTitle)" : session.displayTitle
+        questions.count > 1 ? "Question \(index + 1) / \(questions.count) · \(session.requestSubtitle)" : session.requestSubtitle
     }
 
     @ViewBuilder

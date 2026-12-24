@@ -31,6 +31,23 @@ public final class EventRouter {
         return nil
     }
 
+    /// Signals that the agent's open requests no longer wait for an answer in Hopet:
+    /// - postToolUse: the tool for the last PermissionRequest actually ran (user allowed in the terminal).
+    /// - error: the tool failed (including the user denying / cancelling in the terminal).
+    /// - stop, stopFailure: the agent's turn ended, normally or by an API error.
+    /// - userPrompt: a new turn started. An interrupted turn sends no stop event.
+    /// - askUserResolved: AskUserQuestion has been answered (on either side).
+    /// Subagent events are otherwise dropped, but they release the subagent's own requests.
+    /// Runs before the state transition: an emptied queue shows the state behind it, which `completed` then replaces.
+    private func releaseSettledRequests(_ event: StateEvent) {
+        switch event.event {
+        case .postToolUse, .error, .stop, .stopFailure, .userPrompt, .askUserResolved:
+            permissionPrompter.releaseRequests(sessionId: event.sessionId, agentId: event.agentId)
+        default:
+            break
+        }
+    }
+
     /// Feeds a StateEvent directly.
     public func handle(_ event: StateEvent) {
         let sid = event.sessionId.hopetShortId
@@ -41,6 +58,7 @@ public final class EventRouter {
             HopetLog.trace("skip", "reason=listener-off sid=\(sid) evt=\(evt) tool=\(event.tool.rawValue)")
             return
         }
+        releaseSettledRequests(event)
         if let reason = dropReason(event) {
             HopetLog.trace("skip", "reason=\(reason) sid=\(sid) evt=\(evt) tool=\(event.tool.rawValue)")
             return
@@ -50,10 +68,6 @@ public final class EventRouter {
         case .sessionStart:
             handleSessionStart(event)
         case .sessionEnd:
-            // Session ended normally but still has pendingPermission / pendingAskUser:
-            // the user closed Claude directly in the terminal, so PostToolUse / askUserResolved never arrive;
-            // without an explicit cancel the pending reply closure stays in the table forever, effectively leaking the socket fd.
-            permissionPrompter.cancelPending(sessionId: event.sessionId)
             registry.remove(event.sessionId)
         default:
             handleStateEvent(event)
@@ -151,14 +165,13 @@ public final class EventRouter {
     private func pruneStaleSiblings(of new: Session) {
         let now = Date()
         let victims = registry.activeSessions(of: new.tool).filter { other in
-            guard other.id != new.id, other.cwd == new.cwd else { return false }
+            guard other.id != new.id, other.cwd == new.cwd, other.pendingRequests.isEmpty else { return false }
             return now.timeIntervalSince(other.lastActivityAt) > Self.stalenessThreshold
         }
         for v in victims {
             let host = v.terminalTty.map { "tty=\($0)" } ?? "ide-embedded"
             let idle = Int(now.timeIntervalSince(v.lastActivityAt))
             HopetLog.trace("autoprune", "remove stale peer sid=\(v.id.hopetShortId) cwd=\(new.cwd) state=\(v.currentState.rawValue) idle=\(idle)s host=\(host) (replaced by sid=\(new.id.hopetShortId))")
-            permissionPrompter.cancelPending(sessionId: v.id)
             registry.remove(v.id)
         }
     }
@@ -216,7 +229,7 @@ public final class EventRouter {
                 // New turn: clear the previous turn's assistant ending so the "thinking" context
                 // doesn't still show an irrelevant reply from minutes ago.
                 s.lastAssistantMessage = nil
-            case .askUser:
+            case .askUser where !event.isSyncRequest:
                 let q = event.stringValue(forKey: "tool_input.question")
                        ?? event.stringValue(forKey: "message")
                        ?? "Claude is waiting for your answer"
@@ -236,21 +249,9 @@ public final class EventRouter {
             }
         }
 
-        // Signals that an external party (terminal UI / Claude itself) has handled the pending decision:
-        // - postToolUse: the tool for the last PermissionRequest actually ran (user allowed in the terminal).
-        // - error: the tool failed (including the user denying / cancelling in the terminal).
-        // - stopFailure: an API error ended the turn, so nothing is waiting for an answer anymore.
-        // - askUserResolved: AskUserQuestion has been answered (on either side).
-        // In all of these cases clear the pending decision from the bubble so it doesn't linger as a "fake-alive" button.
-        switch event.event {
-        case .postToolUse, .error, .stopFailure, .askUserResolved:
-            permissionPrompter.cancelPending(sessionId: event.sessionId)
-        default:
-            break
-        }
-
-        if let next = SessionStateMachine.nextState(
-            from: registry.session(event.sessionId)?.currentState ?? .idle,
+        // The queue decides the state for a request that waits for a reply, see SessionRegistry.updateRequests.
+        if !event.isSyncRequest, let next = SessionStateMachine.nextState(
+            from: registry.session(event.sessionId)?.mainAgentState ?? .idle,
             event: event.event
         ) {
             registry.transition(sessionId: event.sessionId, to: next, at: event.timestamp)
