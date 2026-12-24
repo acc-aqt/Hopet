@@ -142,7 +142,7 @@ final class BusySessionTests: HookEventTestCase {
         try send(.stop)
         assertShown(.toolUse)
 
-        runTimers { session?.runningSubagentCount == 0 }
+        runTimers { session?.subagents.runningCount == 0 }
         assertShown(.idle)
 
         try send(.postToolUse, agent: "a")

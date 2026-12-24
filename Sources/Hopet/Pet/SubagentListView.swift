@@ -3,7 +3,7 @@ import SwiftUI
 /// The subagents of one session inside its default card: a summary line that expands into rows on click.
 /// See features.md §3.5.7.
 struct SubagentListView: View {
-    /// In display order, see `Session.listedSubagents`.
+    /// In display order, see `SubagentList.listed`.
     let subagents: [Subagent]
     let isExpanded: Bool
     let now: Date

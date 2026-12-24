@@ -53,9 +53,9 @@ public final class CompletedDecayTimer {
     /// so an agent inside a long command could otherwise never return. See architecture.md §7.4.
     private func removeQuietSubagents(of sessionId: String, now: Date) {
         registry.patch(sessionId, at: now) { s in
-            let count = s.subagents.count
+            let count = s.subagents.agents.count
             s.removeLostSubagents { now.timeIntervalSince($0.lastEventAt) >= staleThreshold }
-            if s.subagents.count < count { s.lastActivityAt = now }
+            if s.subagents.agents.count < count { s.lastActivityAt = now }
         }
     }
 }

@@ -23,7 +23,7 @@ final class SubagentListLayoutTests: XCTestCase {
     func testListStopsGrowingAfterFiveRows() {
         func height(_ agents: Int) -> CGFloat {
             var session = makeSession(agents: agents)
-            for index in session.subagents.indices { session.subagents[index].finishedAt = nil }
+            for index in session.subagents.agents.indices { session.subagents.agents[index].finishedAt = nil }
             return bubbleHeight(session, expanded: true)
         }
         XCTAssertGreaterThan(height(5), height(4))
@@ -35,10 +35,10 @@ final class SubagentListLayoutTests: XCTestCase {
     func testDescriptionAndActivityDoNotChangeTheHeight() {
         let plain = makeSession(agents: 5)
         var described = plain
-        for index in described.subagents.indices {
-            described.subagents[index].description = String(repeating: "Long description ", count: 6)
-            guard described.subagents[index].isRunning else { continue }
-            described.subagents[index].activity = "Bash: " + String(repeating: "swift test ", count: 9)
+        for index in described.subagents.agents.indices {
+            described.subagents.agents[index].description = String(repeating: "Long description ", count: 6)
+            guard described.subagents.agents[index].isRunning else { continue }
+            described.subagents.agents[index].activity = "Bash: " + String(repeating: "swift test ", count: 9)
         }
         XCTAssertEqual(bubbleHeight(described, expanded: true), bubbleHeight(plain, expanded: true))
     }
@@ -66,7 +66,7 @@ final class SubagentListLayoutTests: XCTestCase {
             id: id, tool: .claudeCode, cwd: "/tmp/project", title: "Some title", currentState: .responding,
             lastAssistantMessage: String(repeating: "A reply that needs two lines. ", count: 4)
         )
-        session.subagents = (0..<agents).map {
+        session.subagents.agents = (0..<agents).map {
             Subagent(id: "\($0)", type: "general-purpose", startedAt: Date(), finishedAt: $0 % 3 == 2 ? Date() : nil)
         }
         return session

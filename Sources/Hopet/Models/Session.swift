@@ -152,13 +152,7 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
     /// Open permission, plan and AskUserQuestion requests of all agents, oldest first. The first one is shown.
     /// Changed only through `SessionRegistry.updateRequests`, which also counts as activity.
     public internal(set) var pendingRequests: [PendingRequest] = []
-    /// Subagents in start order, finished ones included until the next user prompt.
-    public var subagents: [Subagent] = []
-    /// Task descriptions by agent id. Kept apart from the rows, because a link can arrive before its agent's row
-    /// and an agent can return after its row was removed.
-    public internal(set) var subagentDescriptions: [String: String] = [:]
-    /// Agents known to be launched by the main agent itself rather than by another subagent.
-    public internal(set) var agentIdsLaunchedByMainAgent: Set<String> = []
+    public internal(set) var subagents = SubagentList()
 
     public init(
         id: String,
@@ -225,7 +219,7 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
         let shown = SessionStateMachine.shownState(
             mainAgent: mainAgentState,
             firstRequest: pendingRequests.first,
-            hasRunningSubagents: runningSubagentCount > 0
+            hasRunningSubagents: subagents.runningCount > 0
         )
         // A celebration that is hidden is skipped, not postponed: it belongs to the end of the main turn.
         if mainAgentState == .completed, shown != .completed { mainAgentState = .idle }

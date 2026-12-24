@@ -28,7 +28,7 @@ final class SubagentListTests: HookEventTestCase {
     }
 
     /// The name each row shows, top to bottom.
-    private var names: [String] { (session?.listedSubagents ?? []).map(\.displayName) }
+    private var names: [String] { (session?.subagents.listed ?? []).map(\.displayName) }
 
     // MARK: - Start and stop
 
@@ -36,12 +36,12 @@ final class SubagentListTests: HookEventTestCase {
         try send(.userPrompt)
         try send(.subagentStart, agent: "a", agentType: "Plan")
         XCTAssertEqual(rows, ["a"])
-        XCTAssertEqual(session?.listedSubagents.first?.type, "Plan")
-        XCTAssertEqual(session?.runningSubagentCount, 1)
+        XCTAssertEqual(session?.subagents.listed.first?.type, "Plan")
+        XCTAssertEqual(session?.subagents.runningCount, 1)
 
         try send(.subagentStop, agent: "a")
         XCTAssertEqual(rows, ["a ✓"])
-        XCTAssertEqual(session?.runningSubagentCount, 0)
+        XCTAssertEqual(session?.subagents.runningCount, 0)
     }
 
     func testAnotherStartMarksAgentRunningAgainAndRestartsItsTime() throws {
@@ -51,7 +51,7 @@ final class SubagentListTests: HookEventTestCase {
         try send(.subagentStart, agent: "a")
 
         XCTAssertEqual(rows, ["a"])
-        XCTAssertEqual(session?.listedSubagents.first?.elapsedDescription(now: clock.addingTimeInterval(5)), "5s")
+        XCTAssertEqual(session?.subagents.listed.first?.elapsedDescription(now: clock.addingTimeInterval(5)), "5s")
     }
 
     func testStopForUnknownAgentIsIgnored() throws {
@@ -63,11 +63,11 @@ final class SubagentListTests: HookEventTestCase {
     func testElapsedTimeRunsUntilTheAgentFinishes() throws {
         try send(.userPrompt)
         try send(.subagentStart, agent: "a")
-        XCTAssertEqual(session?.listedSubagents.first?.elapsedDescription(now: clock.addingTimeInterval(7)), "7s")
-        XCTAssertEqual(session?.listedSubagents.first?.elapsedDescription(now: clock.addingTimeInterval(125)), "2m")
+        XCTAssertEqual(session?.subagents.listed.first?.elapsedDescription(now: clock.addingTimeInterval(7)), "7s")
+        XCTAssertEqual(session?.subagents.listed.first?.elapsedDescription(now: clock.addingTimeInterval(125)), "2m")
 
         try send(.subagentStop, agent: "a", at: clock.addingTimeInterval(12))
-        XCTAssertEqual(session?.listedSubagents.first?.elapsedDescription(now: clock.addingTimeInterval(900)), "12s")
+        XCTAssertEqual(session?.subagents.listed.first?.elapsedDescription(now: clock.addingTimeInterval(900)), "12s")
     }
 
     /// The hooks do not say who launched an agent, and teammates send the same events.
@@ -196,7 +196,7 @@ final class SubagentListTests: HookEventTestCase {
     }
 
     /// What each row says the agent is doing, top to bottom.
-    private var activities: [String?] { (session?.listedSubagents ?? []).map(\.activity) }
+    private var activities: [String?] { (session?.subagents.listed ?? []).map(\.activity) }
 
     func testActivityShowsTheToolWithAShortTarget() throws {
         try send(.userPrompt)

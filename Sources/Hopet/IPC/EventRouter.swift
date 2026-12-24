@@ -160,25 +160,25 @@ public final class EventRouter {
         guard type != Self.untrackedAgentType else { return }
         let activity = Self.activity(of: event)
         registry.patch(event.sessionId, at: event.timestamp) { s in
-            let known = s.subagents.first { $0.id == id }
+            let known = s.subagents[id]
             switch event.event {
             case .subagentStart:
-                s.markSubagentRunning(id: id, type: type, at: event.timestamp)
+                s.subagents.markRunning(id, type: type, at: event.timestamp)
             case .subagentStop:
-                s.markSubagentFinished(id: id, at: event.timestamp)
+                s.subagents.markFinished(id, at: event.timestamp)
             case .preToolUse, .permissionAsk, .askUser:
                 // Hook processes overlap: a call from before the stop can arrive after it.
                 if let finishedAt = known?.finishedAt, event.timestamp <= finishedAt { return }
-                s.markSubagentRunning(id: id, type: type, at: event.timestamp)
-                s.beginSubagentActivity(id: id, activity)
+                s.subagents.markRunning(id, type: type, at: event.timestamp)
+                s.subagents.beginActivity(id, activity)
             case .postToolUse, .error, .askUserResolved:
                 // The end of a call does not show that a finished agent works again.
-                if known == nil { s.markSubagentRunning(id: id, type: type, at: event.timestamp) }
-                s.endSubagentActivity(id: id, activity)
+                if known == nil { s.subagents.markRunning(id, type: type, at: event.timestamp) }
+                s.subagents.endActivity(id, activity)
             default:
                 break
             }
-            s.noteSubagentEvent(id: id, at: event.timestamp)
+            s.subagents.noteEvent(id, at: event.timestamp)
         }
     }
 
@@ -192,13 +192,13 @@ public final class EventRouter {
         guard let tasks = event.anyValue(forKey: "background_tasks") as? [[String: Any]] else { return }
         let taskIds = Set(tasks.compactMap { $0["id"] as? String })
         // It is not documented that the task id of a teammate is its agent id. If one matches no agent, any row could be it.
-        let agentIds = Set(session.subagents.map(\.id))
+        let agentIds = Set(session.subagents.agents.map(\.id))
         let teammateIds = tasks.filter { $0["type"] as? String == "teammate" }.compactMap { $0["id"] as? String }
         guard agentIds.isSuperset(of: teammateIds) else { return }
 
         // The list leaves out a foreground agent that a listed agent launched, although it still works.
-        let launchedByMain = session.agentIdsLaunchedByMainAgent
-        let mayHaveNestedAgents = session.subagents.contains { $0.isRunning && taskIds.contains($0.id) }
+        let launchedByMain = session.subagents.idsLaunchedByMainAgent
+        let mayHaveNestedAgents = session.subagents.agents.contains { $0.isRunning && taskIds.contains($0.id) }
         session.removeLostSubagents {
             !taskIds.contains($0.id)
                 && (launchedByMain.contains($0.id) || !mayHaveNestedAgents)
@@ -224,8 +224,8 @@ public final class EventRouter {
               let launchedId = event.stringValue(forKey: "tool_response.agentId") else { return }
         let description = VisibleText.singleLine(event.stringValue(forKey: "tool_input.description") ?? "", limit: 100)
         registry.patch(event.sessionId) { s in
-            if event.isSubagent != true { s.agentIdsLaunchedByMainAgent.insert(launchedId) }
-            if !description.isEmpty { s.describeSubagent(id: launchedId, as: description) }
+            if event.isSubagent != true { s.subagents.noteLaunchByMainAgent(launchedId) }
+            if !description.isEmpty { s.subagents.describe(launchedId, as: description) }
         }
     }
 
@@ -260,7 +260,7 @@ public final class EventRouter {
         let now = Date()
         let victims = registry.activeSessions(of: new.tool).filter { other in
             guard other.id != new.id, other.cwd == new.cwd,
-                  other.pendingRequests.isEmpty, other.runningSubagentCount == 0 else { return false }
+                  other.pendingRequests.isEmpty, other.subagents.runningCount == 0 else { return false }
             return now.timeIntervalSince(other.lastActivityAt) > Self.stalenessThreshold
         }
         for v in victims {
@@ -326,9 +326,7 @@ public final class EventRouter {
                 // New turn: clear the previous turn's assistant ending so the "thinking" context
                 // doesn't still show an irrelevant reply from minutes ago.
                 s.lastAssistantMessage = nil
-                if !isReport {
-                    s.subagents.removeAll { !$0.isRunning }
-                }
+                if !isReport { s.subagents.removeFinished() }
             case .askUser where !event.isSyncRequest:
                 let q = event.stringValue(forKey: "tool_input.question")
                        ?? event.stringValue(forKey: "message")

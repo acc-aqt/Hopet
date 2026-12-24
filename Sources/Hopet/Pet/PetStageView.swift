@@ -152,9 +152,9 @@ public struct PetStageView: View {
 
     /// Exact height the list adds to the default card; a pending card replaces the list.
     private static func subagentListHeight(_ session: Session, isExpanded: Bool) -> CGFloat {
-        guard session.pendingKind == nil, !session.subagents.isEmpty else { return 0 }
+        guard session.pendingKind == nil, !session.subagents.agents.isEmpty else { return 0 }
         return subagentListSpacing
-            + SubagentListView.height(of: session.listedSubagents, isExpanded: isExpanded)
+            + SubagentListView.height(of: session.subagents.listed, isExpanded: isExpanded)
     }
 
     public var body: some View {
@@ -332,7 +332,7 @@ public struct PetStageView: View {
             pendingAskUser: session.pendingAskUser,
             pendingPermission: session.pendingPermission,
             requestCaption: session.requestCaption,
-            subagents: session.listedSubagents,
+            subagents: session.subagents.listed,
             isSubagentListExpanded: isSubagentListExpanded
         )
     }

@@ -64,7 +64,7 @@ public final class SessionRegistry: ObservableObject {
             $0.pendingRequests = requests
             // Without this, a session or agent answered after a long wait would be cleaned up as stale at once.
             $0.lastActivityAt = now
-            for id in settledAgentIds { $0.noteSubagentEvent(id: id, at: now) }
+            for id in settledAgentIds { $0.subagents.noteEvent(id, at: now) }
         }
     }
 

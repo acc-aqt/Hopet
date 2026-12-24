@@ -35,58 +35,86 @@ public struct Subagent: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-extension Session {
-    public var runningSubagentCount: Int { subagents.filter(\.isRunning).count }
+/// The subagents of one session and what is known about them.
+public struct SubagentList: Codable, Hashable, Sendable {
+    /// In start order, finished ones included until the next user prompt.
+    public internal(set) var agents: [Subagent] = []
+    /// Task descriptions by agent id. Kept apart from the rows, because a link can arrive before its agent's row
+    /// and an agent can return after its row was removed.
+    private var descriptions: [String: String] = [:]
+    /// Agents known to be launched by the main agent itself rather than by another subagent.
+    private(set) var idsLaunchedByMainAgent: Set<String> = []
+
+    public init() {}
+
+    public var runningCount: Int { agents.filter(\.isRunning).count }
 
     /// Display order: running agents first, each group with the oldest start on top.
-    public var listedSubagents: [Subagent] {
-        subagents.filter(\.isRunning) + subagents.filter { !$0.isRunning }
+    public var listed: [Subagent] {
+        agents.filter(\.isRunning) + agents.filter { !$0.isRunning }
     }
+
+    subscript(id: String) -> Subagent? { agents.first { $0.id == id } }
 
     /// Adds the agent, or marks a finished one as running again. Agents that already run keep their start time.
-    mutating func markSubagentRunning(id: String, type: String, at timestamp: Date) {
-        if let index = subagents.firstIndex(where: { $0.id == id }) {
-            guard !subagents[index].isRunning else { return }
-            subagents.remove(at: index)
+    mutating func markRunning(_ id: String, type: String, at timestamp: Date) {
+        if let known = self[id] {
+            guard !known.isRunning else { return }
+            agents.removeAll { $0.id == id }
         }
-        subagents.append(Subagent(
-            id: id, type: type, description: subagentDescriptions[id], startedAt: timestamp
-        ))
-    }
-
-    /// Adds no row: the link can arrive before the agent's start or after its stop.
-    mutating func describeSubagent(id: String, as description: String) {
-        subagentDescriptions[id] = description
-        guard let index = subagents.firstIndex(where: { $0.id == id }) else { return }
-        subagents[index].description = description
+        agents.append(Subagent(id: id, type: type, description: descriptions[id], startedAt: timestamp))
     }
 
     /// Ignores unknown ids: Claude Code also reports the stop of internal agents that never started for the user.
-    mutating func markSubagentFinished(id: String, at timestamp: Date) {
-        guard let index = subagents.firstIndex(where: { $0.id == id && $0.isRunning }) else { return }
-        subagents[index].finishedAt = timestamp
-        subagents[index].activity = nil
+    mutating func markFinished(_ id: String, at timestamp: Date) {
+        update(id) {
+            guard $0.isRunning else { return }
+            $0.finishedAt = timestamp
+            $0.activity = nil
+        }
     }
 
-    mutating func beginSubagentActivity(id: String, _ activity: String?) {
-        guard let index = subagents.firstIndex(where: { $0.id == id }) else { return }
-        subagents[index].activity = activity
+    /// Adds no row: the link can arrive before the agent's start or after its stop.
+    mutating func describe(_ id: String, as description: String) {
+        descriptions[id] = description
+        update(id) { $0.description = description }
+    }
+
+    mutating func noteLaunchByMainAgent(_ id: String) {
+        idsLaunchedByMainAgent.insert(id)
+    }
+
+    mutating func beginActivity(_ id: String, _ activity: String?) {
+        update(id) { $0.activity = activity }
     }
 
     /// Agents can run several tools at once, so the end of another call keeps the shown one.
-    mutating func endSubagentActivity(id: String, _ activity: String?) {
-        guard let index = subagents.firstIndex(where: { $0.id == id && $0.activity == activity }) else { return }
-        subagents[index].activity = nil
+    mutating func endActivity(_ id: String, _ activity: String?) {
+        update(id) { if $0.activity == activity { $0.activity = nil } }
     }
 
-    mutating func noteSubagentEvent(id: String, at timestamp: Date) {
-        guard let index = subagents.firstIndex(where: { $0.id == id }) else { return }
-        subagents[index].lastEventAt = max(subagents[index].lastEventAt, timestamp)
+    mutating func noteEvent(_ id: String, at timestamp: Date) {
+        update(id) { $0.lastEventAt = max($0.lastEventAt, timestamp) }
     }
 
+    mutating func removeFinished() {
+        agents.removeAll { !$0.isRunning }
+    }
+
+    fileprivate mutating func removeRunning(where shouldRemove: (Subagent) -> Bool) {
+        agents.removeAll { $0.isRunning && shouldRemove($0) }
+    }
+
+    private mutating func update(_ id: String, _ change: (inout Subagent) -> Void) {
+        guard let index = agents.firstIndex(where: { $0.id == id }) else { return }
+        change(&agents[index])
+    }
+}
+
+extension Session {
     /// Removes running agents whose stop event was lost. An agent with an open request is alive, however long the user takes.
     mutating func removeLostSubagents(where isLost: (Subagent) -> Bool) {
         let waitingIds = Set(pendingRequests.compactMap(\.agentId))
-        subagents.removeAll { $0.isRunning && !waitingIds.contains($0.id) && isLost($0) }
+        subagents.removeRunning { !waitingIds.contains($0.id) && isLost($0) }
     }
 }

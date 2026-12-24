@@ -27,7 +27,7 @@ class HookEventTestCase: XCTestCase {
 
     /// The subagents as listed: ids top to bottom, finished ones marked.
     var rows: [String] {
-        (session?.listedSubagents ?? []).map { $0.isRunning ? $0.id : "\($0.id) ✓" }
+        (session?.subagents.listed ?? []).map { $0.isRunning ? $0.id : "\($0.id) ✓" }
     }
 
     /// The timestamp of an event that is sent without one.
