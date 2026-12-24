@@ -41,7 +41,7 @@ public final class EventRouter {
     /// - userPrompt: a new turn started. An interrupted turn sends no stop event.
     /// - askUserResolved: AskUserQuestion has been answered (on either side).
     /// Subagent events release only the subagent's own requests.
-    /// Runs before the state transition: an emptied queue shows the state behind it, which `completed` then replaces.
+    /// Runs before the state transition, because `completed` is skipped while a request is open.
     private func releaseSettledRequests(_ event: StateEvent) {
         switch event.event {
         case .postToolUse, .error, .stop, .stopFailure, .subagentStop, .userPrompt, .askUserResolved:
@@ -154,7 +154,7 @@ public final class EventRouter {
         guard let id = event.agentId else { return }
         let type = event.stringValue(forKey: "agent_type") ?? ""
         let activity = Self.activity(of: event)
-        registry.patch(event.sessionId) { s in
+        registry.patch(event.sessionId, at: event.timestamp) { s in
             let known = s.subagents.first { $0.id == id }
             switch event.event {
             case .subagentStart:
@@ -307,7 +307,7 @@ public final class EventRouter {
         }
 
         // Update session fields with details carried by the event.
-        registry.patch(event.sessionId) { s in
+        registry.patch(event.sessionId, at: event.timestamp) { s in
             // A subagent can run in its own worktree; the bubble keeps showing its session's directory.
             if let cwd = event.cwd, event.isSubagent != true { s.cwd = cwd }
             // Terminal info: use the latest event that has a value (also fills in after an old session is restored).
@@ -358,7 +358,7 @@ public final class EventRouter {
             }
         }
 
-        // The queue decides the state for a request that waits for a reply, see SessionRegistry.updateRequests.
+        // The queue decides the state for a request that waits for a reply, see SessionStateMachine.shownState.
         if !event.isSyncRequest, let next = SessionStateMachine.nextState(
             from: registry.session(event.sessionId)?.mainAgentState ?? .idle,
             event: event.event

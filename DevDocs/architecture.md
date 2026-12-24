@@ -85,10 +85,10 @@ flowchart TD
 1. The user sends a message to Claude Code in the terminal.
 2. Claude Code fires the `UserPromptSubmit` hook, which runs `~/.hopet/bin/hopet-emit --tool claude-code --event user_prompt` (see §8.4).
 3. `hopet-emit` parses the stdin payload and writes a normalized JSON event to `~/.hopet/run/hopetd.sock`.
-4. `SocketServer` reads the frame and hands it to `EventRouter`, which finds or creates the Session by `sessionId`, asks `SessionStateMachine` for the next state and stores `responding` in `SessionRegistry`.
+4. `SocketServer` reads the frame and hands it to `EventRouter`, which finds or creates the Session by `sessionId`, asks `SessionStateMachine` for the next state of the main agent and stores `responding` in `SessionRegistry`.
 5. The registry broadcasts the change; `PetAggregator` recomputes the pet state (§7.5).
 6. `PetStageView` switches to the responding animation and `NotchView` updates its caption (`PetState.notchCaption`).
-7. When Claude finishes replying and fires the `Stop` hook, the same pipeline moves the state to `completed`; about 2 seconds later it returns to `idle`.
+7. When Claude finishes replying and fires the `Stop` hook, the same pipeline moves the state to `completed`; about 2 seconds later it returns to `idle`. While subagents are still running, the session shows `toolUse` instead (§7.2).
 
 Permission requests and AskUserQuestion use the same path, but the connection stays open until the user decides (§8.2).
 
@@ -181,7 +181,7 @@ flowchart LR
 ### 5.1 Core/ (daemon core, pure logic)
 
 - `SessionRegistry` (@MainActor `ObservableObject`) — all active Sessions + the single global `PetInstance`; broadcasts fine-grained changes through `mutations`
-- `SessionStateMachine` (caseless enum) — pure function `nextState(from:event:)`
+- `SessionStateMachine` (caseless enum) — pure functions `nextState(from:event:)` and `shownState(mainAgent:firstRequest:hasRunningSubagents:)`
 - `PetAggregator` — subscribes to `SessionRegistry.mutations` and aggregates multiple sessions → a single pet by priority ([hooks-and-priority.md §3.2](./hooks-and-priority.md#32-algorithm))
 - `ThinkingTimer`, `CompletedDecayTimer` — the time-based rules of §7.3
 - `HopetConfig` (`Codable`) + `ConfigStore` (@MainActor `ObservableObject`) — the preferences in `~/.hopet/config.json` and their persistence
@@ -275,7 +275,8 @@ The declarations live in `Sources/Hopet/Models/`; this section explains only wha
 - **`id`**: the `session_id` from the hook. When it is missing, `hopet-emit` generates `anon-<8 characters>`; such events cannot be matched to later ones, so events with this id are dropped instead of creating a new bubble each time, and requests are handed back to Claude (§7.4).
 - **`title`**: the first 32 characters of the **latest** prompt, without the leading context blocks an IDE adds (`<ide_selection>` and similar), so it follows the conversation. `displayTitle` falls back to the last directory name.
 - **`terminalApp` / `terminalTty` / `terminalSessionId`**: the `TERM_PROGRAM` value (for example `iTerm.app`, not a bundle id), the tty, and `ITERM_SESSION_ID` or `TERM_SESSION_ID` of the hook process. They are informational: only the tty is used, in one trace line.
-- **`lastActivityAt`**: time of the last event of any kind or change of the request queue; drives the cleanup rules in §7.3. `stateSince` only changes with the state.
+- **`lastActivityAt`**: time of the last event of any kind or change of the request queue; drives the cleanup rules in §7.3. `stateSince` only changes with the shown state, so the elapsed time runs on during subagent events.
+- **`mainAgentState` / `currentState`**: the state the main agent's events act on, and the state the session shows. The second is derived (§7.2).
 - **`lastAssistantMessage`**: start of the last reply, sent with the `Stop` hook; cleared by the next prompt.
 - **`subagents`**: the subagents of the session in start order, including finished ones until the next user prompt (§7.4). `listedSubagents` is the display order and `runningSubagentCount` the number of running ones.
 
@@ -332,17 +333,20 @@ The pet is globally unique, so there is only one global theme value: `HopetConfi
 
 ### 7.1 State Diagram
 
-`SessionStateMachine.nextState(from:event:)` owns the transitions. It is a pure function: it takes the current state and an event and returns the next state, or nil when the event is ignored. The diagram only shows the phases a session moves through; for the exact transitions and their events read the function, for the reasons behind them §7.2.
+`SessionStateMachine.nextState(from:event:)` owns the transitions. It is a pure function: it takes the state of the main agent and one of its events and returns the next state, or nil when the event is ignored. What the session shows also depends on its requests and subagents, see §7.2. The diagram only shows the phases a session moves through; for the exact transitions and their events read the function, for the reasons behind them §7.2.
 
 ```mermaid
 stateDiagram-v2
     state "working (responding, thinking, toolUse)" as working
     state "waiting for the user (permissionPrompt, askUser)" as waiting
+    state "subagents working (toolUse)" as busy
     [*] --> idle
     idle --> working: turn starts
     working --> waiting: Claude needs the user
     waiting --> working: resolved
-    working --> completed: turn ends
+    working --> completed: turn ends, no subagents running
+    working --> busy: turn ends, subagents running
+    busy --> idle: last subagent finishes
     completed --> idle: short delay
     working --> errorInterrupted: API error ends the turn
     errorInterrupted --> working: next prompt
@@ -365,11 +369,21 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 - **`session_end` is not a transition**: `EventRouter` removes the session from the registry, which retires its bubble and re-aggregates the pet.
 - **Timer-driven changes** (`responding` → `thinking`, `completed` → `idle`) have no hook event and live in the timers, see §7.3.
 
+**The shown state.** `Session.mainAgentState` moves with the events of the main agent. What the session shows, `Session.currentState`, is derived from it by `SessionStateMachine.shownState`, in this order:
+
+1. An open request shows its waiting state, because it needs the user.
+2. A main agent that is at work, or whose turn failed, shows its own state. Subagent tool calls would make the pet flicker, and an API error must not disappear behind background work.
+3. A main agent at rest shows `toolUse` while subagents are running, so the pet does not look finished before the work is.
+
+`SessionRegistry.patch` derives the state again after every change of a session. No event handler or timer has to think of it, whichever way an agent appears, returns, finishes or is cleaned up.
+
+`completed` belongs to the end of a main turn. If something hides it at that moment or during its 2 seconds, it is skipped, not postponed: the session goes to `idle` when the last subagent finishes. A background agent that reports back usually starts another main turn, and the end of that one is celebrated. The cleanup of lost subagents (§7.4) runs before the transition, so a turn that ends with only lost agents is celebrated too.
+
 **Request queue.** Several agents of one session can ask at the same time, so `Session.pendingRequests` keeps all open permission, plan and AskUserQuestion requests in arrival order. The bubble and the notch show the first one; answering it brings up the next. `Session.requestCaption` is the line on the card that gives the position and the requesting subagent.
 
-- While the queue is not empty, the session shows the waiting state of its first request. `SessionRegistry.updateRequests` owns this rule.
-- Events of the main agent still count during that time, but they only move `stateBehindRequests`. That is the state the session returns to when the queue is empty.
-- A request of the main agent sets that state to `responding`: the request proves that the turn is running. A request of a subagent leaves it alone, so a session whose turn had already ended goes back to rest instead of looking busy. `completed` becomes `idle`, because the celebration belongs to the end of the turn.
+- While the queue is not empty, the session shows the waiting state of its first request.
+- Events of the main agent still count during that time, but they only move `mainAgentState`. When the queue is empty, the session shows what follows from that state and the running subagents.
+- A request of the main agent sets that state to `responding`: the request proves that the turn is running. A request of a subagent leaves it alone, so a session whose turn had already ended is busy only as long as subagents run.
 
 **Releasing requests.** A card must not outlive its request, or its buttons would do nothing. Releasing a request closes its held connection without a reply and takes it out of the queue. It happens on:
 
@@ -388,19 +402,19 @@ The hooks do not say which request a tool event belongs to. When one agent runs 
 | --- | --- |
 | **Automatic thinking upgrade** | `ThinkingTimer` scans every 500 ms and switches sessions that have stayed in `responding` for ≥ 8 s to `thinking`. The `thinking` state itself is not degraded further |
 | **Completed naturally returns to idle** | `CompletedDecayTimer` scans every second and switches `completed` back to `idle` after ≥ 2 s |
-| **Long-running toolUse** | `toolUse` **is never degraded to idle**, so long tasks such as `npm install` / `pytest` are not mistaken for idle halfway through. It ends with the next event, or with the stale session cleanup below |
+| **Long-running toolUse** | `toolUse` **is never degraded to idle**, so long tasks such as `npm install` / `pytest` are not mistaken for idle halfway through. It ends with the next event, or with one of the cleanups below. The same holds for the `toolUse` shown for running subagents |
 | **Stale session cleanup (10 min)** | `CompletedDecayTimer` also removes a session in any state after ≥ 10 min without an event (`Session.lastActivityAt`). A fallback for hosts such as the VS Code Claude extension that do not send the `SessionEnd` hook. Subagent events count as events of their session. A session with an open request is kept, because Claude is waiting for the user, and a request that leaves the queue restarts the 10 min. A session that is still alive returns with its next prompt or tool call |
 | **Quiet subagent cleanup (10 min)** | `CompletedDecayTimer` removes a running subagent after ≥ 10 min without an event of its own (`Subagent.lastEventAt`), even while its session stays active; see §7.4. The removal restarts the 10 min of the session |
 | **Same-directory dead session cleanup (90 s)** | `EventRouter.pruneStaleSiblings`: when a `session_start` arrives, other sessions of the same tool with the same `cwd` and no event for > 90 s are removed, unless they have an open request or running subagents: an agent inside one long command sends no events, and its later events would not bring the bubble back. Handles repeatedly launching `claude` in one directory without a `SessionEnd`. The terminal is not compared, and the state is no criterion: parallel sessions in one directory are legitimate, and a live one is often `idle` between turns |
 | **Recovery after app restart** | Not done. Session state is not persisted; restarting the app loses all Sessions, and each one is rebuilt by its next event that starts a flow (§6.5) |
 
-> Hopet **does not assume** hook scripts send heartbeats. "No events for x seconds" never changes what state a session shows, except for the thinking upgrade; it only decides when a session is considered dead.
+> Hopet **does not assume** hook scripts send heartbeats. "No events for x seconds" decides only when a session or subagent is considered dead. It changes what a session shows in two cases: the thinking upgrade, and the return to `idle` when the last running subagent is removed.
 
 ### 7.4 Subagent Events
 
 A subagent does not get its own bubble — from the user's point of view, it is part of its session. Claude Code sends subagent events with the parent's session id and adds an `agent_id` and `agent_type`. Only the `agent_id` marks a subagent: `hopet-emit` turns it into `isSubagent`, and `EventRouter` looks at nothing else. The `agent_type` alone is no marker, because main sessions started with `claude --agent` send it too.
 
-- **State events** from a subagent never change the state of the session, so the main bubble does not flicker with the subagent's tool calls. They count as activity of the session (§7.3), update its subagent list, see below, and release the subagent's own requests (§7.2). They create no session, so a bubble the user dismissed stays closed until the main agent does something or a request arrives.
+- **State events** from a subagent never move the main agent's state, so the main bubble does not flicker with the subagent's tool calls. They only decide whether agents are running, which shows once the main turn is over (§7.2). They count as activity of the session (§7.3), update its subagent list, see below, and release the subagent's own requests (§7.2). They create no session, so a bubble the user dismissed stays closed until the main agent does something or a request arrives.
 - **Requests** (permission, AskUserQuestion) must reach the user, so they are processed on the parent session like its own: they join its queue (§7.2), the session enters `permissionPrompt` / `askUser` and the card attaches to its bubble. The session keeps its directory, because a subagent can run in its own worktree.
 
 A request never waits unseen:
@@ -443,8 +457,8 @@ For both cases:
 The priority order, tie-break, algorithm and edge cases are covered in [hooks-and-priority.md §2 and §3](./hooks-and-priority.md#2-petstate-priority). This section only describes how a change reaches the UI:
 
 ```
-SessionRegistry.transition(sessionId:to:at:)
-    │  mutations: .stateChanged
+SessionRegistry.patch(_:at:_:)      ← also behind transition and updateRequests
+    │  mutations: .stateChanged     ← only when the shown state changes
     ▼
 PetAggregator.recompute()           ← on the next main run loop pass; also on .added / .removed
     │  SessionRegistry.updatePet
@@ -454,7 +468,7 @@ SessionRegistry.pet                 ← @Published
     └─▶ NotchView                   ← caption and expanded card
 ```
 
-`transition` ignores a change to the same state and `recompute` updates the pet only when its state or leader changed, so repeated events do not restart an animation.
+`patch` broadcasts `.fieldsUpdated` when the shown state stays the same, and `recompute` updates the pet only when its state or leader changed, so repeated events do not restart an animation.
 
 ---
 

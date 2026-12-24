@@ -242,7 +242,7 @@ final class RequestQueueTests: XCTestCase {
             #"{"decision":"allow","requestId":"q2","schema":1,"#
                 + #""updatedInput":{"answers":{"q2?":"Yes"},"questions":[{"question":"q2?"}]}}"#
         ))
-        XCTAssertEqual(state, .idle)
+        XCTAssertEqual(state, .toolUse, "the agent goes on")
     }
 
     func testEndOfMainTurnStillCelebratesAfterReleasingItsRequests() throws {
@@ -392,29 +392,31 @@ final class RequestQueueTests: XCTestCase {
         XCTAssertEqual(state, .toolUse)
     }
 
-    /// A subagent's request answered after the main turn ended must not make the session look busy.
-    func testEmptyQueueRestoresRestingStateAfterTheTurnEnded() throws {
-        let endings: [(EventKind, PetState)] = [(.stop, .idle), (.stopFailure, .errorInterrupted), (.sessionStart, .idle)]
-        for (turnEnd, restingState) in endings {
+    /// The subagent that asked goes on after the answer, so the session is busy, but its main turn does not start again.
+    func testEmptyQueueAfterTheTurnEndedShowsTheRunningSubagent() throws {
+        let endings: [(EventKind, PetState)] = [
+            (.stop, .toolUse), (.stopFailure, .errorInterrupted), (.sessionStart, .toolUse),
+        ]
+        for (turnEnd, stateAfterAnswer) in endings {
             try send(.userPrompt)
             try send(turnEnd)
             try withExtendedLifetime(askPermission("r1", agent: "a")) {
                 XCTAssertEqual(state, .permissionPrompt, "\(turnEnd)")
                 decide("r1")
-                XCTAssertEqual(state, restingState, "\(turnEnd)")
+                XCTAssertEqual(state, stateAfterAnswer, "\(turnEnd)")
             }
         }
     }
 
     func testTurnEndKeepsSubagentRequestWaiting() throws {
-        for (turnEnd, restingState) in [(EventKind.stop, PetState.idle), (.stopFailure, .errorInterrupted)] {
+        for (turnEnd, stateAfterAnswer) in [(EventKind.stop, PetState.toolUse), (.stopFailure, .errorInterrupted)] {
             try send(.userPrompt)
             let hook = try askPermission("r1", agent: "a")
             try send(turnEnd)
             XCTAssertEqual(state, .permissionPrompt, "\(turnEnd)")
             XCTAssertEqual(hook.outcome(), .waiting, "\(turnEnd)")
             decide("r1")
-            XCTAssertEqual(state, restingState, "\(turnEnd)")
+            XCTAssertEqual(state, stateAfterAnswer, "\(turnEnd)")
         }
     }
 

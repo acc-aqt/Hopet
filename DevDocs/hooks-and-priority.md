@@ -73,7 +73,7 @@ The pet is a **single global instance**: all active sessions share one pet, and 
 | `askUser` | Claude called AskUserQuestion and is waiting for the user's answer | User action directly blocks session progress; must be highest |
 | `permissionPrompt` | Claude raised a permission request | Also blocking, but slightly lower than askUser since the user can occasionally "skip" it |
 | `errorInterrupted` | An API error (rate limit, auth, billing) ended the turn (`StopFailure`; tool failures do not count, see §1.1 note 2) | The user needs to notice, but it is already terminal and does not block the next action |
-| `toolUse` | Running a tool | Actively doing work; needs a clear "busy" signal |
+| `toolUse` | Running a tool, or subagents still work after the main turn ended ([architecture.md §7.2](./architecture.md#72-transition-rationale)) | Actively doing work; needs a clear "busy" signal |
 | `thinking` | Extended thinking (a long-lasting `responding`, see [architecture.md §7.3](./architecture.md#73-timeouts-and-degradation)) | "Heavier" than a normal reply; should outrank responding |
 | `responding` | Normal reply in progress | — |
 | `completed` | Just finished (returns to idle shortly after) | Transient state; should not suppress real activity in other sessions |
@@ -119,6 +119,7 @@ The leader is recomputed from all sessions on every trigger rather than updated 
 | Another session completes (completed) while the pet is in askUser | The pet stays in askUser; the completed session's bubble turns green and returns to idle after 2s |
 | When AskUserQuestion fires | That session's bubble auto-expands into an answer card; after the user answers, `updatedInput.answers` is returned synchronously through the suspended PermissionRequest hook, working across all terminal hosts (see [architecture.md §8.4.2](./architecture.md#842-hook-registration-and-routing)) |
 | A subagent triggers a synchronous hook (permission_ask / ask_user) | The request is processed on its parent session, so the card appears on the bubble the user knows and the pet enters the waiting state; see [architecture.md §7.4](./architecture.md#74-subagent-events) |
+| Subagents are still running when the main turn ends | The session counts as `toolUse` until the last one finishes, then as `idle`; there is no `completed`. Priority and leader choice treat it like any other `toolUse` session |
 
 ### 3.4 Anti-Patterns (Explicitly Not Done)
 
@@ -138,6 +139,7 @@ Each fact has exactly one owner. For the facts below the owner is Swift code, an
 | State priority | `PetState.priority` | `SessionBehaviourTests` | §2 |
 | Leader choice and tie-break | `PetAggregator.recompute()` | `SessionBehaviourTests` | §2.2, §3 |
 | State transitions | `SessionStateMachine.nextState(from:event:)` | `SessionBehaviourTests` | [architecture.md §7](./architecture.md#7-session-state-machine) |
+| Shown state of a session with requests or subagents | `SessionStateMachine.shownState` | `BusySessionTests`, `RequestQueueTests` | [architecture.md §7.2](./architecture.md#72-transition-rationale) |
 | Event kinds | `EventKind` | — | §1 |
 | Payload allow-list | `allowedKeys` and `allowedBackgroundTaskKeys` in `Sources/hopet-emit/main.swift` | `EmitPayloadTests` | [architecture.md §8.4.3](./architecture.md#843-the-payload-allow-list) |
 | Preference keys in `config.json` | `HopetConfig` | `HopetConfigTests` | [preferences.md §4.3](./preferences.md#43-preference-keys) |

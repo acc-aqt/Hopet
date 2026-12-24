@@ -1,9 +1,23 @@
 import Foundation
 
-/// Per-session state transition function (architecture doc §7.1 / §7.2).
-/// Pure function for easy unit testing; does not hold a Session directly.
+/// Per-session state functions (architecture doc §7.1 / §7.2).
+/// Pure functions for easy unit testing; they do not hold a Session directly.
 public enum SessionStateMachine {
-    /// Given the current state and an event, returns the next state; nil means "ignore the event, state unchanged".
+    /// What a session shows. An open request needs the user, so it comes first. Otherwise the main agent's own
+    /// state wins, except that a session whose main turn is over looks busy while subagents run.
+    public static func shownState(
+        mainAgent: PetState, firstRequest: PendingRequest?, hasRunningSubagents: Bool
+    ) -> PetState {
+        if let firstRequest { return firstRequest.waitingState }
+        switch mainAgent {
+        case .idle, .completed:
+            return hasRunningSubagents ? .toolUse : mainAgent
+        case .responding, .thinking, .toolUse, .permissionPrompt, .askUser, .errorInterrupted:
+            return mainAgent
+        }
+    }
+
+    /// Given the main agent's state and one of its events, returns the next state; nil means "ignore the event, state unchanged".
     public static func nextState(from current: PetState, event: EventKind) -> PetState? {
         switch (current, event) {
         case (_, .sessionStart):

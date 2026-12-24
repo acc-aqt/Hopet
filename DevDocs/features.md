@@ -40,6 +40,7 @@
 | State aggregation (multiple sessions → single pet, by priority) | ✅ see [hooks-and-priority.md](./hooks-and-priority.md) | |
 | Subagent requests shown on the main session | ✅ Permission requests and questions put the parent session into the waiting state; other subagent events do not create bubbles | |
 | Subagents of a session as an expandable list in its bubble | ✅ task description or type, state, elapsed time and current activity, see [§3.5.7](#357-subagent-list) | |
+| Busy while subagents outlast the main turn | ✅ The pet plays the tool animation until the last one finishes; `completed` only plays when a main turn ends with none running, see [architecture.md §7.2](./architecture.md#72-transition-rationale) | |
 | Request queue per session | ✅ Simultaneous requests are answered one after another, oldest first (§3.4.3) | |
 | Click the pet itself → start a new session | ⛔ out of scope (see [architecture.md §12.5](./architecture.md#125-about-free-form-message-input-in-bubbles--a-feature-not-done-in-v01)) | |
 | PermissionRequest decisions (Deny / Handoff / Allow) in the bubble and the notch | ✅ synchronous reply over the hook socket, works across all hosts | |

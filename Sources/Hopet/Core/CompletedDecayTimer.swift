@@ -52,7 +52,7 @@ public final class CompletedDecayTimer {
     /// Counts as activity of the session: events of a subagent do not bring back a removed session,
     /// so an agent inside a long command could otherwise never return. See architecture.md §7.4.
     private func removeQuietSubagents(of sessionId: String, now: Date) {
-        registry.patch(sessionId) { s in
+        registry.patch(sessionId, at: now) { s in
             let count = s.subagents.count
             s.removeLostSubagents { now.timeIntervalSince($0.lastEventAt) >= staleThreshold }
             if s.subagents.count < count { s.lastActivityAt = now }
