@@ -267,4 +267,19 @@ final class BusySessionTests: HookEventTestCase {
         assertShown(.idle)
         XCTAssertEqual(session?.stateSince.timeIntervalSinceNow ?? 0, -10, accuracy: 3)
     }
+
+    /// The end of the report call arrives after the agent's stop. When the bubble was dismissed before the stop and
+    /// the report's prompt brought it back, nothing else tells that the agent has finished.
+    func testLateEndOfTheReportCallDoesNotMakeAFinishedAgentRunAgain() throws {
+        try send(.userPrompt)
+        try send(.subagentStart, agent: "a")
+        registry.remove("main")
+        try send(.subagentStop, agent: "a")
+        try send(.userPrompt, payload: ["prompt": "<task-notification>done</task-notification>"])
+        try send(.postToolUse, agent: "a", payload: ["tool_name": "SubagentHandback"])
+        XCTAssertEqual(rows, [])
+
+        try send(.stop, payload: ["background_tasks": [Any]()])
+        XCTAssertEqual(session?.currentState, .completed)
+    }
 }

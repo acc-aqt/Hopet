@@ -153,6 +153,10 @@ public final class EventRouter {
     /// Claude Code's built-in agent sends tool events and requests, but no start or stop, so its row would never finish.
     private static let untrackedAgentType = "web-fetch"
 
+    /// An agent delivers its report with this tool as its last act. The end of the call regularly arrives after the
+    /// agent's stop, so the call does not show that an agent without a running row works.
+    private static let reportToolName = "SubagentHandback"
+
     /// Updates the row of the agent that sent the event. See architecture.md §7.4.
     private func trackSubagent(_ event: StateEvent) {
         guard let id = event.agentId else { return }
@@ -161,6 +165,7 @@ public final class EventRouter {
         let activity = Self.activity(of: event)
         registry.patch(event.sessionId, at: event.timestamp) { s in
             let known = s.subagents[id]
+            if event.stringValue(forKey: "tool_name") == Self.reportToolName, known?.isRunning != true { return }
             switch event.event {
             case .subagentStart:
                 s.subagents.markRunning(id, type: type, at: event.timestamp)
