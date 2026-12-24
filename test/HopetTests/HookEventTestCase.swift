@@ -14,7 +14,10 @@ class HookEventTestCase: XCTestCase {
         router = EventRouter(registry: registry, permissionPrompter: prompter)
     }
 
+    /// Hands open requests back first: the disconnect of a released `HookPeer` arrives asynchronously, and the
+    /// prompter would look for its request in a registry that is gone.
     override func tearDown() async throws {
+        registry.sessions.keys.forEach { registry.remove($0) }
         router = nil
         prompter = nil
         registry = nil
