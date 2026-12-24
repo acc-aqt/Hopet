@@ -4,71 +4,25 @@ import XCTest
 /// Subagents whose stop event was lost. Hook frames go in through `EventRouter.handleRaw(_:channel:)`;
 /// the listed subagents come out. See DevDocs/architecture.md §7.4.
 @MainActor
-final class SubagentCleanupTests: XCTestCase {
-    private var registry: SessionRegistry!
-    private var prompter: PermissionPrompter!
-    private var router: EventRouter!
+final class SubagentCleanupTests: HookEventTestCase {
     private var timer: CompletedDecayTimer!
 
     override func setUp() async throws {
-        registry = SessionRegistry()
-        prompter = PermissionPrompter(registry: registry)
-        router = EventRouter(registry: registry, permissionPrompter: prompter)
+        try await super.setUp()
         timer = CompletedDecayTimer(registry: registry)
     }
 
     override func tearDown() async throws {
         timer.stop()
         timer = nil
-        router = nil
-        prompter = nil
-        registry = nil
+        try await super.tearDown()
     }
 
     // MARK: - Helpers
 
-    @discardableResult
-    private func send(
-        _ kind: EventKind,
-        session: String = "main",
-        agent: String? = nil,
-        secondsAgo: TimeInterval = 0,
-        requestId: String? = nil,
-        payload: [String: Any] = [:]
-    ) throws -> HookPeer {
-        var payload = payload
-        var envelope: [String: Any] = [
-            "schema": 1,
-            "sessionId": session,
-            "tool": "claude-code",
-            "event": kind.rawValue,
-            "timestamp": ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -secondsAgo)),
-            "cwd": "/tmp/project",
-        ]
-        if let agent {
-            envelope["isSubagent"] = true
-            payload["agent_id"] = agent
-            payload["agent_type"] = "Explore"
-        }
-        envelope["requestId"] = requestId
-        envelope["payload"] = payload
-        let peer = try HookPeer()
-        router.handleRaw(try JSONSerialization.data(withJSONObject: envelope), channel: peer.channel)
-        return peer
-    }
-
-    private func askPermission(agent: String, secondsAgo: TimeInterval) throws -> HookPeer {
-        try send(.permissionAsk, agent: agent, secondsAgo: secondsAgo, requestId: "r1", payload: ["tool_name": "Bash"])
-    }
-
-    /// The list as shown: agent ids top to bottom, finished ones marked.
-    private var rows: [String] {
-        (registry.session("main")?.listedSubagents ?? []).map { $0.isRunning ? $0.id : "\($0.id) ✓" }
-    }
-
     /// Lets the cleanup timer scan once; the scan also removes a stale session, which shows that it ran.
     private func scan() async throws {
-        try send(.userPrompt, session: "stale", secondsAgo: 700)
+        try send(.userPrompt, session: "stale", at: ago(700))
         timer.start()
         let deadline = Date(timeIntervalSinceNow: 5)
         while registry.session("stale") != nil, Date() < deadline {
@@ -86,7 +40,7 @@ final class SubagentCleanupTests: XCTestCase {
 
     /// The Agent tool's PostToolUse: sent by the agent that launched `launched`, nil for the main agent.
     private func sendLaunch(of launched: String, by agent: String? = nil) throws {
-        try send(.postToolUse, agent: agent, secondsAgo: 50,
+        try send(.postToolUse, agent: agent, at: ago(50),
                  payload: ["tool_name": "Agent", "tool_response.agentId": launched])
     }
 
@@ -94,9 +48,9 @@ final class SubagentCleanupTests: XCTestCase {
 
     func testEndOfTurnRemovesRunningAgentsMissingFromTheBackgroundTasks() throws {
         try send(.userPrompt)
-        for id in ["lost", "listed", "finished"] { try send(.subagentStart, agent: id, secondsAgo: 60) }
+        for id in ["lost", "listed", "finished"] { try send(.subagentStart, agent: id, at: ago(60)) }
         try sendLaunch(of: "lost")
-        try send(.subagentStop, agent: "finished", secondsAgo: 30)
+        try send(.subagentStop, agent: "finished", at: ago(30))
 
         try endTurn(tasks: ["listed": "subagent", "task-001": "shell"])
         XCTAssertEqual(rows, ["listed", "finished ✓"])
@@ -111,7 +65,7 @@ final class SubagentCleanupTests: XCTestCase {
     /// Claude's list names a background agent, but not the foreground agent it launched.
     func testEndOfTurnKeepsAnAgentThatAListedAgentMayHaveLaunched() throws {
         try send(.userPrompt)
-        for id in ["parent", "nested", "unlinked"] { try send(.subagentStart, agent: id, secondsAgo: 60) }
+        for id in ["parent", "nested", "unlinked"] { try send(.subagentStart, agent: id, at: ago(60)) }
         try sendLaunch(of: "parent")
         try sendLaunch(of: "nested", by: "parent")
 
@@ -125,7 +79,7 @@ final class SubagentCleanupTests: XCTestCase {
 
     func testCompactionKeepsWhoLaunchedAnAgent() throws {
         try send(.userPrompt)
-        for id in ["listed", "lost"] { try send(.subagentStart, agent: id, secondsAgo: 60) }
+        for id in ["listed", "lost"] { try send(.subagentStart, agent: id, at: ago(60)) }
         try sendLaunch(of: "lost")
         try send(.sessionStart, payload: ["source": "compact"])
 
@@ -135,7 +89,7 @@ final class SubagentCleanupTests: XCTestCase {
 
     func testOnlyAMainTurnEndWithATaskListRemovesAgents() throws {
         try send(.userPrompt)
-        for id in ["a", "b"] { try send(.subagentStart, agent: id, secondsAgo: 60) }
+        for id in ["a", "b"] { try send(.subagentStart, agent: id, at: ago(60)) }
 
         try endTurn(tasks: nil)
         XCTAssertEqual(rows, ["a", "b"])
@@ -148,8 +102,8 @@ final class SubagentCleanupTests: XCTestCase {
     /// The hook takes its list before `hopet-emit` waits for the transcript, so it can miss an agent that is starting.
     func testEndOfTurnKeepsAnAgentThatHasJustStarted() throws {
         try send(.userPrompt)
-        try send(.subagentStart, agent: "old", secondsAgo: 60)
-        try send(.subagentStart, agent: "new", secondsAgo: 5)
+        try send(.subagentStart, agent: "old", at: ago(60))
+        try send(.subagentStart, agent: "new", at: ago(5))
 
         try endTurn(tasks: [:])
         XCTAssertEqual(rows, ["new"])
@@ -157,7 +111,7 @@ final class SubagentCleanupTests: XCTestCase {
 
     func testEndOfTurnKeepsAnAgentThatWaitsForTheUser() throws {
         try send(.userPrompt)
-        let hook = try askPermission(agent: "a", secondsAgo: 60)
+        let hook = try askPermission(agent: "a", at: ago(60))
 
         try endTurn(tasks: [:])
         XCTAssertEqual(rows, ["a"])
@@ -167,7 +121,7 @@ final class SubagentCleanupTests: XCTestCase {
     /// It is not documented that the task id of a teammate is its agent id.
     func testUnknownTeammateInTheTaskListPreventsTheCleanup() throws {
         try send(.userPrompt)
-        for id in ["teammate", "lost"] { try send(.subagentStart, agent: id, secondsAgo: 60) }
+        for id in ["teammate", "lost"] { try send(.subagentStart, agent: id, at: ago(60)) }
         try sendLaunch(of: "lost")
 
         try endTurn(tasks: ["task-007": "teammate"])
@@ -181,9 +135,9 @@ final class SubagentCleanupTests: XCTestCase {
 
     func testQuietAgentIsRemovedWhileItsSessionStaysActive() async throws {
         try send(.userPrompt)
-        for id in ["quiet", "active", "finished"] { try send(.subagentStart, agent: id, secondsAgo: 700) }
-        try send(.postToolUse, agent: "active", secondsAgo: 590)
-        try send(.subagentStop, agent: "finished", secondsAgo: 690)
+        for id in ["quiet", "active", "finished"] { try send(.subagentStart, agent: id, at: ago(700)) }
+        try send(.postToolUse, agent: "active", at: ago(590))
+        try send(.subagentStop, agent: "finished", at: ago(690))
         try send(.preToolUse)
 
         try await scan()
@@ -195,7 +149,7 @@ final class SubagentCleanupTests: XCTestCase {
 
     func testAgentWaitingForTheUserIsNotQuiet() async throws {
         try send(.userPrompt)
-        let hook = try askPermission(agent: "a", secondsAgo: 700)
+        let hook = try askPermission(agent: "a", at: ago(700))
 
         try await scan()
         XCTAssertEqual(rows, ["a"])
@@ -209,8 +163,8 @@ final class SubagentCleanupTests: XCTestCase {
 
     /// Events of a subagent do not bring back a removed session, so the session must outlast its quiet agent.
     func testSessionOutlastsItsQuietAgentSoTheRowCanReturn() async throws {
-        try send(.userPrompt, secondsAgo: 700)
-        try send(.preToolUse, agent: "a", secondsAgo: 700)
+        try send(.userPrompt, at: ago(700))
+        try send(.preToolUse, agent: "a", at: ago(700))
 
         try await scan()
         XCTAssertEqual(rows, [])

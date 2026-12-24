@@ -4,76 +4,18 @@ import XCTest
 /// Several agents of one session ask at once. Hook frames go in through `EventRouter.handleRaw(_:channel:)`;
 /// the shown request, session state and reply bytes come out. See DevDocs/architecture.md §7.2.
 @MainActor
-final class RequestQueueTests: XCTestCase {
-    private var registry: SessionRegistry!
-    private var prompter: PermissionPrompter!
-    private var router: EventRouter!
-
-    override func setUp() async throws {
-        registry = SessionRegistry()
-        prompter = PermissionPrompter(registry: registry)
-        router = EventRouter(registry: registry, permissionPrompter: prompter)
-    }
-
-    override func tearDown() async throws {
-        router = nil
-        prompter = nil
-        registry = nil
-    }
-
+final class RequestQueueTests: HookEventTestCase {
     // MARK: - Helpers
-
-    @discardableResult
-    private func send(
-        _ kind: EventKind,
-        session: String = "main",
-        at timestamp: Date = Date(),
-        agent: String? = nil,
-        agentType: String? = "Explore",
-        requestId: String? = nil,
-        payload: [String: Any] = [:]
-    ) throws -> HookPeer {
-        var payload = payload
-        var envelope: [String: Any] = [
-            "schema": 1,
-            "sessionId": session,
-            "tool": "claude-code",
-            "event": kind.rawValue,
-            "timestamp": ISO8601DateFormatter().string(from: timestamp),
-            "cwd": "/tmp/project",
-        ]
-        if let agent {
-            envelope["isSubagent"] = true
-            payload["agent_id"] = agent
-            payload["agent_type"] = agentType
-        }
-        envelope["requestId"] = requestId
-        envelope["payload"] = payload
-        let peer = try HookPeer()
-        router.handleRaw(try JSONSerialization.data(withJSONObject: envelope), channel: peer.channel)
-        return peer
-    }
-
-    private func askPermission(_ requestId: String, agent: String? = nil) throws -> HookPeer {
-        try send(.permissionAsk, agent: agent, requestId: requestId,
-                 payload: ["tool_name": "Bash", "tool_input": ["command": "ls"]])
-    }
 
     private func askPlanApproval(_ requestId: String, agent: String? = nil) throws -> HookPeer {
         try send(.permissionAsk, agent: agent, requestId: requestId,
                  payload: ["tool_name": "ExitPlanMode", "tool_input": ["plan": "Do it"]])
     }
 
-    private func askQuestion(_ requestId: String, agent: String? = nil) throws -> HookPeer {
-        try send(.permissionAsk, agent: agent, requestId: requestId,
-                 payload: ["tool_name": "AskUserQuestion", "tool_input": ["questions": [["question": "\(requestId)?"]]]])
-    }
-
     private func decide(_ requestId: String, _ decision: String = "allow") {
         prompter.resolve(sessionId: "main", requestId: requestId, decision: decision)
     }
 
-    private var session: Session? { registry.session("main") }
     private var state: PetState? { session?.currentState }
     private var shownRequest: String? {
         session?.pendingPermission?.requestId ?? session?.pendingAskUser?.requestId

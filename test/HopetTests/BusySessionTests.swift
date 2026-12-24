@@ -5,21 +5,16 @@ import XCTest
 /// The state a session shows while subagents outlast its main turn. Hook frames go in through
 /// `EventRouter.handleRaw(_:channel:)`; the session state and the pet come out. See DevDocs/architecture.md §7.2.
 @MainActor
-final class BusySessionTests: XCTestCase {
-    private var registry: SessionRegistry!
-    private var prompter: PermissionPrompter!
+final class BusySessionTests: HookEventTestCase {
     /// Held only to keep its subscription to `registry.mutations` alive.
     private var aggregator: PetAggregator!
-    private var router: EventRouter!
     /// Every state the main session entered, to catch a celebration that lasts only a moment.
     private var enteredStates: [PetState] = []
     private var recording: AnyCancellable?
 
     override func setUp() async throws {
-        registry = SessionRegistry()
-        prompter = PermissionPrompter(registry: registry)
+        try await super.setUp()
         aggregator = PetAggregator(registry: registry)
-        router = EventRouter(registry: registry, permissionPrompter: prompter)
         enteredStates = []
         recording = registry.mutations.sink { [weak self] mutation in
             guard case let .stateChanged("main", _, _, state) = mutation else { return }
@@ -29,49 +24,11 @@ final class BusySessionTests: XCTestCase {
 
     override func tearDown() async throws {
         recording = nil
-        router = nil
         aggregator = nil
-        prompter = nil
-        registry = nil
+        try await super.tearDown()
     }
 
     // MARK: - Helpers
-
-    @discardableResult
-    private func send(
-        _ kind: EventKind,
-        session: String = "main",
-        agent: String? = nil,
-        secondsAgo: TimeInterval = 0,
-        requestId: String? = nil,
-        payload: [String: Any] = [:]
-    ) throws -> HookPeer {
-        var payload = payload
-        var envelope: [String: Any] = [
-            "schema": 1,
-            "sessionId": session,
-            "tool": "claude-code",
-            "event": kind.rawValue,
-            "timestamp": ISO8601DateFormatter().string(from: Date(timeIntervalSinceNow: -secondsAgo)),
-            "cwd": "/tmp/project",
-        ]
-        if let agent {
-            envelope["isSubagent"] = true
-            payload["agent_id"] = agent
-            payload["agent_type"] = "Explore"
-        }
-        envelope["requestId"] = requestId
-        envelope["payload"] = payload
-        let peer = try HookPeer()
-        router.handleRaw(try JSONSerialization.data(withJSONObject: envelope), channel: peer.channel)
-        return peer
-    }
-
-    private func askPermission(agent: String) throws -> HookPeer {
-        try send(.permissionAsk, agent: agent, requestId: "r1", payload: ["tool_name": "Bash"])
-    }
-
-    private var session: Session? { registry.session("main") }
 
     /// PetAggregator recomputes on `RunLoop.main`; let it catch up before reading the pet.
     private func assertShown(_ expected: PetState, _ message: String = "", line: UInt = #line) {
@@ -149,14 +106,14 @@ final class BusySessionTests: XCTestCase {
 
     func testTurnEndThatRemovesTheLastSubagentIsCelebrated() throws {
         try send(.userPrompt)
-        try send(.subagentStart, agent: "a", secondsAgo: 60)
+        try send(.subagentStart, agent: "a", at: ago(60))
         try send(.stop, payload: ["background_tasks": [Any]()])
         assertShown(.completed)
     }
 
     func testCleanupOfTheLastSubagentAfterTheTurnEndedReturnsToIdle() throws {
         try send(.userPrompt)
-        try send(.subagentStart, agent: "a", secondsAgo: 60)
+        try send(.subagentStart, agent: "a", at: ago(60))
         try send(.stop)
         assertShown(.toolUse)
         try send(.stop, payload: ["background_tasks": [Any]()])
@@ -166,7 +123,7 @@ final class BusySessionTests: XCTestCase {
 
     func testRemovalOfAQuietSubagentReturnsToIdleUntilItsNextEvent() throws {
         try send(.userPrompt)
-        try send(.subagentStart, agent: "a", secondsAgo: 700)
+        try send(.subagentStart, agent: "a", at: ago(700))
         try send(.stop)
         assertShown(.toolUse)
 
@@ -217,10 +174,10 @@ final class BusySessionTests: XCTestCase {
 
     func testOnlyALongReplyOfTheMainAgentBecomesThinking() throws {
         for id in ["main", "replying"] {
-            try send(.userPrompt, session: id, secondsAgo: 20)
-            try send(.subagentStart, session: id, agent: "a", secondsAgo: 19)
+            try send(.userPrompt, session: id, at: ago(20))
+            try send(.subagentStart, session: id, agent: "a", at: ago(19))
         }
-        try send(.stop, secondsAgo: 18)
+        try send(.stop, at: ago(18))
 
         runTimers { registry.session("replying")?.currentState == .thinking }
         XCTAssertEqual(session?.currentState, .toolUse)
@@ -280,18 +237,18 @@ final class BusySessionTests: XCTestCase {
     // MARK: - Elapsed time
 
     func testElapsedTimeOfABusySessionRunsOnDuringSubagentEvents() throws {
-        try send(.userPrompt, secondsAgo: 100)
-        for id in ["a", "b"] { try send(.subagentStart, agent: id, secondsAgo: 90) }
-        try send(.stop, secondsAgo: 60)
+        try send(.userPrompt, at: ago(100))
+        for id in ["a", "b"] { try send(.subagentStart, agent: id, at: ago(90)) }
+        try send(.stop, at: ago(60))
         let busySince = session?.stateSince
 
-        try send(.preToolUse, agent: "a", secondsAgo: 50)
-        try send(.postToolUse, agent: "a", secondsAgo: 40)
-        try send(.subagentStart, agent: "c", secondsAgo: 30)
-        try send(.subagentStop, agent: "a", secondsAgo: 20)
+        try send(.preToolUse, agent: "a", at: ago(50))
+        try send(.postToolUse, agent: "a", at: ago(40))
+        try send(.subagentStart, agent: "c", at: ago(30))
+        try send(.subagentStop, agent: "a", at: ago(20))
         XCTAssertEqual(session?.stateSince, busySince)
 
-        for id in ["b", "c"] { try send(.subagentStop, agent: id, secondsAgo: 10) }
+        for id in ["b", "c"] { try send(.subagentStop, agent: id, at: ago(10)) }
         assertShown(.idle)
         XCTAssertEqual(session?.stateSince.timeIntervalSinceNow ?? 0, -10, accuracy: 3)
     }
