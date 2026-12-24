@@ -181,8 +181,13 @@ let allowedKeys: [String] = [
     "source"
 ]
 
+/// A subagent passes its report to its parent as the input of this tool. Reports stay out of the app.
+let reportToolName = "SubagentHandback"
+let carriesReport = stringify(hookJson["tool_name"]) == reportToolName
+
 var safePayload: [String: Any] = [:]
 for path in allowedKeys {
+    if carriesReport, path.hasPrefix("tool_input") { continue }
     if var v = value(at: path, in: hookJson) {
         // Responses of other tools can hold any data under the same name.
         if path == launchedAgentIdKey, !(v is String) || stringify(hookJson["tool_name"]) != "Agent" { continue }

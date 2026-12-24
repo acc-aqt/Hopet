@@ -122,6 +122,15 @@ final class EmitPayloadTests: XCTestCase {
         XCTAssertEqual(otherTool.keys.sorted(), ["tool_name"])
     }
 
+    /// A subagent hands its report over as the input of this tool.
+    func testForwardsNoInputOfTheToolThatHandsBackAReport() throws {
+        let payload = try emittedPayload(for: [
+            "session_id": "main", "agent_id": "agent-abc123", "tool_name": "SubagentHandback",
+            "tool_input": ["message": "the report", "command": "the report"],
+        ])
+        XCTAssertEqual(payload.keys.sorted(), ["agent_id", "session_id", "tool_name"])
+    }
+
     func testDoesNotForwardAnAgentIdThatIsNotText() throws {
         let payload = try emittedPayload(for: [
             "tool_name": "Agent", "tool_response": ["agentId": ["text": "the report"]],
