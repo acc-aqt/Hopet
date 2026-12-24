@@ -264,13 +264,36 @@ final class RequestQueueTests: HookEventTestCase {
         XCTAssertEqual(shownRequest, "r1")
     }
 
-    /// Claude Code sends SessionStart again for a session that is resumed or compacted.
+    /// Claude Code sends SessionStart again for a session that is resumed.
     func testRestartedSessionHandsBackRequestsOfItsPredecessor() throws {
         try send(.userPrompt)
         let hooks = try [askPermission("r1"), askQuestion("q2", agent: "a")]
         try send(.sessionStart)
         XCTAssertEqual(hooks.map { $0.outcome() }, [.handedBack, .handedBack])
         XCTAssertNil(shownRequest)
+        XCTAssertEqual(state, .idle)
+    }
+
+    /// Compaction continues the session, so a background agent still waits for its answer.
+    func testCompactionKeepsRequestsOfSubagents() throws {
+        try send(.userPrompt, payload: ["prompt": "fix the login bug"])
+        let main = try askPermission("r1")
+        let agent = try askPermission("r2", agent: "a")
+
+        try send(.sessionStart, payload: ["source": "compact"])
+        XCTAssertEqual(main.outcome(), .handedBack, "the main agent cannot wait during a compaction")
+        XCTAssertEqual(agent.outcome(), .waiting)
+        XCTAssertEqual(shownRequest, "r2")
+        XCTAssertEqual(state, .permissionPrompt)
+        XCTAssertEqual(session?.title, "fix the login bug")
+
+        decide("r2")
+        XCTAssertEqual(agent.outcome(), .replied(#"{"decision":"allow","requestId":"r2","schema":1}"#))
+        XCTAssertEqual(state, .toolUse, "the agent goes on")
+    }
+
+    func testCompactionOfAnUnknownSessionCreatesIt() throws {
+        try send(.sessionStart, payload: ["source": "compact"])
         XCTAssertEqual(state, .idle)
     }
 

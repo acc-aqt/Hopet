@@ -366,6 +366,7 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 - **`stop` from `permissionPrompt` / `askUser`**: Claude can end the turn after announcing a question whose request never arrives, so a waiting state without an open request must not last. With open requests the queue decides (see below).
 - **`stop_failure` from any state**: an API error ends the turn whatever the session was doing.
 - **`error` changes nothing**: see the note in §7.1.
+- **`session_start` after a compaction** continues the session but moves the main agent to `idle`, because the hook does not say whether its turn goes on. If it does, the next event shows it.
 - **`session_end` is not a transition**: `EventRouter` removes the session from the registry, which retires its bubble and re-aggregates the pet.
 - **Timer-driven changes** (`responding` → `thinking`, `completed` → `idle`) have no hook event and live in the timers, see §7.3.
 
@@ -392,7 +393,7 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 - `subagent_stop`: that subagent is done, so its own requests are released. Those of other agents stay.
 - `user_prompt`: a new turn has started, so requests the main agent left behind belong to an earlier one. An interrupted turn sends no `Stop` hook, which makes the prompt the first sign that it is over. Subagent requests stay.
 - A disconnect of `hopet-emit`: removes only the request of that connection.
-- Removal of the session, whatever the reason: all its requests are released. `PermissionPrompter` listens to the registry's `.removed` broadcast, so code that removes a session does not have to think of its requests. A `session_start` for a known session, for example after a resume, replaces that session and counts as a removal.
+- Removal of the session, whatever the reason: all its requests are released. `PermissionPrompter` listens to the registry's `.removed` broadcast, so code that removes a session does not have to think of its requests. A `session_start` for a known session, for example after a resume, replaces that session and counts as a removal. The exception is a compaction (`source` is `compact`): it continues the session in place, so the requests of background subagents stay open.
 
 The hooks do not say which request a tool event belongs to. When one agent runs tools in parallel, the end of one tool therefore also releases that agent's request for another. Nothing is lost: Claude shows its own prompt for it.
 
@@ -432,7 +433,7 @@ A request never waits unseen:
 - The activity is the tool call the agent runs now: `pre_tool_use` or a request sets it, and the end of the same call or `subagent_stop` clears it. Agents can run several tools at once, so the end of another call leaves the newest one shown. Calls are compared by the shown text.
 - `user_prompt` removes finished agents. Claude Code runs `UserPromptSubmit` also when a background agent reports back to its session; such a prompt starts with `<task-notification>` and removes nothing, or finished agents would vanish as soon as they report. It also leaves the session's title and prompt text as they were, because the user did not write it.
 - Claude Code's built-in `web-fetch` agent gets no row, neither for its tool events nor for its requests. It sends no `SubagentStart` or `SubagentStop` to the hooks (checked with a live session), so its row would never finish and the session would look busy until the 10-minute cleanup. It is recognized by its `agent_type`. Its requests are shown and answered like those of any other subagent, and its events still count as activity of the session.
-- `session_start` empties the list, except after a compaction (`source` is `compact`), which continues the same session while background agents keep working.
+- `session_start` empties the list, except after a compaction, which continues the same session while background agents keep working (§7.2).
 
 **Lost stop events.** An agent whose stop never arrives, for example because it was killed, would stay in the list as running forever. A running agent is therefore removed in two cases:
 

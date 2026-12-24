@@ -39,12 +39,13 @@ public final class EventRouter {
     /// - error: the tool failed (including the user denying / cancelling in the terminal).
     /// - stop, stopFailure, subagentStop: the agent's turn ended, normally or by an API error.
     /// - userPrompt: a new turn started. An interrupted turn sends no stop event.
+    /// - sessionStart: the main agent is between tool calls. Matters for a compaction, which keeps the session.
     /// - askUserResolved: AskUserQuestion has been answered (on either side).
     /// Subagent events release only the subagent's own requests.
     /// Runs before the state transition, because `completed` is skipped while a request is open.
     private func releaseSettledRequests(_ event: StateEvent) {
         switch event.event {
-        case .postToolUse, .error, .stop, .stopFailure, .subagentStop, .userPrompt, .askUserResolved:
+        case .postToolUse, .error, .stop, .stopFailure, .subagentStop, .userPrompt, .sessionStart, .askUserResolved:
             permissionPrompter.releaseRequests(sessionId: event.sessionId, agentId: event.agentId)
         default:
             break
@@ -233,27 +234,14 @@ public final class EventRouter {
         prompt.hasPrefix("<task-notification>")
     }
 
+    /// Compaction continues the session, while its background agents keep working and waiting for answers.
+    /// Any other start replaces it, and removing the old one hands its requests back.
     private func handleSessionStart(_ event: StateEvent) {
-        var session = Session(
-            id: event.sessionId,
-            tool: event.tool,
-            cwd: event.cwd ?? FileManager.default.currentDirectoryPath,
-            terminalApp: event.terminalApp,
-            terminalTty: event.terminalTty,
-            terminalSessionId: event.terminalSessionId,
-            startedAt: event.timestamp,
-            currentState: .idle,
-            stateSince: event.timestamp
-        )
-        // Compaction starts the session again in place, while its background agents keep working.
-        if event.stringValue(forKey: "source") == "compact" {
-            let previous = registry.session(event.sessionId)
-            session.subagents = previous?.subagents ?? []
-            session.subagentDescriptions = previous?.subagentDescriptions ?? [:]
-            session.agentIdsLaunchedByMainAgent = previous?.agentIdsLaunchedByMainAgent ?? []
+        if event.stringValue(forKey: "source") != "compact" {
+            registry.remove(event.sessionId)
         }
-        registry.upsert(session)
-        pruneStaleSiblings(of: session)
+        handleStateEvent(event)
+        if let session = registry.session(event.sessionId) { pruneStaleSiblings(of: session) }
     }
 
     /// If an old session already exists for the same (tool, cwd), treat it as a dead bubble whose session_end never arrived and clear it
