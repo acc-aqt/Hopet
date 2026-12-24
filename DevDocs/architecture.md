@@ -358,12 +358,12 @@ stateDiagram-v2
 
 Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook sends which event is in [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks). The transitions that are not obvious from the code:
 
-- **Leaving `idle` without a prompt** (`pre_tool_use`, `permission_ask`, `ask_user`): a cold start. A session Hopet has not seen before is created in `idle` by the first event that starts a flow (§6.5), for example after an app restart or on a host that sent no `SessionStart`. Without these transitions the bubble would expand while the pet stayed idle.
-- **`permission_ask` with an open connection**: does not go through the function. The request joins the queue, and the queue sets the state (see below).
-- **`permission_ask` / `ask_user` from `completed` and `errorInterrupted`**: a background subagent can ask after its parent's turn has ended (§7.4). The open request needs the user, so it replaces both.
+- **Leaving `idle` without a prompt** (`pre_tool_use`, `ask_user`): a cold start. A session Hopet has not seen before is created in `idle` by the first event that starts a flow (§6.5), for example after an app restart or on a host that sent no `SessionStart`. Without these transitions the bubble would expand while the pet stayed idle.
+- **`permission_ask` is no transition**: `hopet-emit` keeps the connection of every such request open, so it joins the queue, whichever agent asked and whatever the main agent's state is, and the queue decides what the session shows (see below). The main agent itself is therefore never in `permissionPrompt`.
+- **`ask_user`**: only the main agent's `PreToolUse`, which announces a question before its request arrives (§8.4.2). After the end of a turn it is ignored like `pre_tool_use`, because it is most likely a late event; if a request does follow, the queue shows it.
 - **`user_prompt` from any state**: a new prompt proves the turn is running again. It is how `errorInterrupted` clears, and the fallback when the `PostToolUse` that should end `askUser` was missed.
-- **Leaving `permissionPrompt` / `askUser` without a hook event**: a decision in the bubble or notch ends the waiting state at once, because the matching `PostToolUse` may come late or never. The same happens when `hopet-emit` disconnects before the user decided, for example because Claude Code ended the hook.
-- **`stop` from `permissionPrompt` / `askUser`**: Claude can end the turn after announcing a question whose request never arrives, so a waiting state without an open request must not last. With open requests the queue decides (see below).
+- **Leaving a waiting state without a hook event**: a decision in the bubble or notch takes the request out of the queue at once, because the matching `PostToolUse` may come late or never. The same happens when `hopet-emit` disconnects before the user decided, for example because Claude Code ended the hook.
+- **`stop` from `askUser`**: Claude can end the turn after announcing a question whose request never arrives, so the waiting state must not last.
 - **`stop_failure` from any state**: an API error ends the turn whatever the session was doing.
 - **`error` changes nothing**: see the note in §7.1.
 - **`session_start` after a compaction** continues the session but moves the main agent to `idle`, because the hook does not say whether its turn goes on. If it does, the next event shows it.

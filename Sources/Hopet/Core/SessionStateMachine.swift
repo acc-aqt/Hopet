@@ -31,28 +31,16 @@ public enum SessionStateMachine {
         case (.responding, .preToolUse), (.thinking, .preToolUse), (.idle, .preToolUse):
             return .toolUse
 
-        // post_tool_use: toolUse / permissionPrompt → responding
-        case (.toolUse, .postToolUse),
-             (.permissionPrompt, .postToolUse):
+        // post_tool_use: toolUse → responding
+        case (.toolUse, .postToolUse):
             return .responding
 
-        // permission_ask / ask_user: any state that is not already waiting for the user.
-        // idle covers cold start, where the request creates the session. completed and errorInterrupted
-        // cover background subagents, which can ask after their parent's turn has ended.
-        case (.responding, .permissionAsk),
-             (.thinking, .permissionAsk),
-             (.toolUse, .permissionAsk),
-             (.idle, .permissionAsk),
-             (.completed, .permissionAsk),
-             (.errorInterrupted, .permissionAsk):
-            return .permissionPrompt
-
+        // ask_user: the PreToolUse that announces a question. The request that follows it, like every
+        // permission_ask, joins the queue instead, see `shownState`. idle covers cold start.
         case (.responding, .askUser),
              (.thinking, .askUser),
              (.toolUse, .askUser),
-             (.idle, .askUser),
-             (.completed, .askUser),
-             (.errorInterrupted, .askUser):
+             (.idle, .askUser):
             return .askUser
 
         // ask_user_resolved: askUser returns to responding
@@ -71,7 +59,6 @@ public enum SessionStateMachine {
         case (.responding, .stop),
              (.thinking, .stop),
              (.toolUse, .stop),
-             (.permissionPrompt, .stop),
              (.askUser, .stop):
             return .completed
 
