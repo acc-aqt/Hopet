@@ -408,7 +408,7 @@ A request never waits unseen:
 - If the session is unknown, for example after an app restart, the request creates it (§6.5), so the card has a bubble.
 - If the hook input had no session id (`anon-`, §6.2), nothing later could be matched to the request. `EventRouter` closes the connection at once and Claude shows its own prompt.
 
-**The subagent list.** `EventRouter.trackSubagent` keeps `Session.subagents` up to date. The list is flat: nested subagents and in-process teammates send the same events, and the hooks do not say who launched an agent.
+**The subagent list.** `EventRouter.trackSubagent` keeps `Session.subagents` up to date. The list is flat: nested subagents and in-process teammates send the same events, and those do not say who launched an agent. Only the response of the `Agent` tool does, which for a foreground agent arrives when it has finished.
 
 - `subagent_start` adds the agent or marks it as running again. A resumed agent gets a new start time, because the time it was finished is not work.
 - `subagent_stop` marks it finished. A stop for an unknown id is ignored: Claude Code also sends it for internal agents such as prompt suggestions.
@@ -421,7 +421,7 @@ A request never waits unseen:
 
 **Lost stop events.** An agent whose stop never arrives, for example because it was killed, would stay in the list as running forever. A running agent is therefore removed in two cases:
 
-- **At the end of a main turn**, when it is missing from the `background_tasks` of the `Stop` hook. The ids of background subagents there are their agent ids; this was checked with Claude Code 2.1.357, because the hook documentation does not say so. An empty list means that no agent is left. Without a list, nothing is removed.
+- **At the end of a main turn**, when it is missing from the `background_tasks` of the `Stop` hook and is not possibly a nested agent, see below. The ids of background subagents there are their agent ids; this was checked with Claude Code 2.1.357, because the hook documentation does not say so. An empty list means that no agent is left. Without a list, nothing is removed.
 - **After 10 minutes without events**, whatever the main agent does (§7.3). This is the fallback for sessions whose main turn does not end.
 
 Details of the turn end:
@@ -429,7 +429,7 @@ Details of the turn end:
 - Only the `Stop` of the main agent counts. `SubagentStop` has the same list, but still names the stopping agent as running. `StopFailure` has none.
 - An agent that started less than 10 seconds before the event is kept. `hopet-emit` waits up to 5 seconds for the transcript, so the list is older than the event and can miss an agent that has just started.
 - The list also names shell commands and other tasks, whose ids match no agent. In-process teammates have the type `teammate`, and it is not documented whether their task id is the agent id. If a listed teammate matches no known agent, any row could be that teammate, so nothing is removed and the 10-minute fallback has to do.
-- Whether the list names nested agents was not checked. If it does not, a nested agent leaves the list at the end of the main turn and returns with its next event.
+- The list does not name every nested agent: a foreground agent launched by a background agent is missing while it still works, and only its parent is listed (checked with Claude Code 2.1.357). A missing agent is therefore removed only if the main agent is known to have launched it (`Session.agentIdsLaunchedByMainAgent`, from the response of the `Agent` tool), or if the list names no known running agent that could be its parent. Any other missing agent is left to the 10-minute fallback.
 
 For both cases:
 

@@ -67,7 +67,7 @@ public final class EventRouter {
             return
         }
         HopetLog.trace("event", "tool=\(event.tool.rawValue) evt=\(evt) sid=\(sid)")
-        describeLaunchedSubagent(event)
+        linkLaunchedSubagent(event)
         if event.isSubagent == true {
             // A request needs the user, so it also changes the state of its session.
             if event.isSyncRequest { handleStateEvent(event) }
@@ -191,8 +191,13 @@ public final class EventRouter {
         let teammateIds = tasks.filter { $0["type"] as? String == "teammate" }.compactMap { $0["id"] as? String }
         guard agentIds.isSuperset(of: teammateIds) else { return }
 
+        // The list leaves out a foreground agent that a listed agent launched, although it still works.
+        let launchedByMain = session.agentIdsLaunchedByMainAgent
+        let mayHaveNestedAgents = session.subagents.contains { $0.isRunning && taskIds.contains($0.id) }
         session.removeLostSubagents {
-            !taskIds.contains($0.id) && event.timestamp.timeIntervalSince($0.startedAt) > backgroundTaskListMaxAge
+            !taskIds.contains($0.id)
+                && (launchedByMain.contains($0.id) || !mayHaveNestedAgents)
+                && event.timestamp.timeIntervalSince($0.startedAt) > backgroundTaskListMaxAge
         }
     }
 
@@ -208,14 +213,15 @@ public final class EventRouter {
             .joined(separator: ": ")
     }
 
-    /// The Agent tool's response links the task description to the launched agent, which is not the event's sender.
-    private func describeLaunchedSubagent(_ event: StateEvent) {
+    /// The Agent tool's response links the launched agent to the event's sender and to the task description.
+    private func linkLaunchedSubagent(_ event: StateEvent) {
         guard event.event == .postToolUse,
-              let launchedId = event.stringValue(forKey: "tool_response.agentId"),
-              let text = event.stringValue(forKey: "tool_input.description") else { return }
-        let description = VisibleText.singleLine(text, limit: 100)
-        guard !description.isEmpty else { return }
-        registry.patch(event.sessionId) { $0.describeSubagent(id: launchedId, as: description) }
+              let launchedId = event.stringValue(forKey: "tool_response.agentId") else { return }
+        let description = VisibleText.singleLine(event.stringValue(forKey: "tool_input.description") ?? "", limit: 100)
+        registry.patch(event.sessionId) { s in
+            if event.isSubagent != true { s.agentIdsLaunchedByMainAgent.insert(launchedId) }
+            if !description.isEmpty { s.describeSubagent(id: launchedId, as: description) }
+        }
     }
 
     /// Claude Code also runs UserPromptSubmit when a background agent reports back to its session.
@@ -240,6 +246,7 @@ public final class EventRouter {
             let previous = registry.session(event.sessionId)
             session.subagents = previous?.subagents ?? []
             session.subagentDescriptions = previous?.subagentDescriptions ?? [:]
+            session.agentIdsLaunchedByMainAgent = previous?.agentIdsLaunchedByMainAgent ?? []
         }
         registry.upsert(session)
         pruneStaleSiblings(of: session)

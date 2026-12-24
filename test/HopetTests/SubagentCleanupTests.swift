@@ -84,11 +84,18 @@ final class SubagentCleanupTests: XCTestCase {
         try send(.stop, payload: list.map { ["background_tasks": $0] } ?? [:])
     }
 
+    /// The Agent tool's PostToolUse: sent by the agent that launched `launched`, nil for the main agent.
+    private func sendLaunch(of launched: String, by agent: String? = nil) throws {
+        try send(.postToolUse, agent: agent, secondsAgo: 50,
+                 payload: ["tool_name": "Agent", "tool_response.agentId": launched])
+    }
+
     // MARK: - End of the main turn
 
     func testEndOfTurnRemovesRunningAgentsMissingFromTheBackgroundTasks() throws {
         try send(.userPrompt)
         for id in ["lost", "listed", "finished"] { try send(.subagentStart, agent: id, secondsAgo: 60) }
+        try sendLaunch(of: "lost")
         try send(.subagentStop, agent: "finished", secondsAgo: 30)
 
         try endTurn(tasks: ["listed": "subagent", "task-001": "shell"])
@@ -99,6 +106,31 @@ final class SubagentCleanupTests: XCTestCase {
 
         try send(.preToolUse, agent: "lost")
         XCTAssertEqual(rows, ["lost", "finished ✓"])
+    }
+
+    /// Claude's list names a background agent, but not the foreground agent it launched.
+    func testEndOfTurnKeepsAnAgentThatAListedAgentMayHaveLaunched() throws {
+        try send(.userPrompt)
+        for id in ["parent", "nested", "unlinked"] { try send(.subagentStart, agent: id, secondsAgo: 60) }
+        try sendLaunch(of: "parent")
+        try sendLaunch(of: "nested", by: "parent")
+
+        try endTurn(tasks: ["parent": "subagent", "task-001": "shell"])
+        XCTAssertEqual(rows, ["parent", "nested", "unlinked"])
+
+        try send(.subagentStop, agent: "parent")
+        try endTurn(tasks: ["task-001": "shell"])
+        XCTAssertEqual(rows, ["parent ✓"])
+    }
+
+    func testCompactionKeepsWhoLaunchedAnAgent() throws {
+        try send(.userPrompt)
+        for id in ["listed", "lost"] { try send(.subagentStart, agent: id, secondsAgo: 60) }
+        try sendLaunch(of: "lost")
+        try send(.sessionStart, payload: ["source": "compact"])
+
+        try endTurn(tasks: ["listed": "subagent"])
+        XCTAssertEqual(rows, ["listed"])
     }
 
     func testOnlyAMainTurnEndWithATaskListRemovesAgents() throws {
@@ -136,6 +168,7 @@ final class SubagentCleanupTests: XCTestCase {
     func testUnknownTeammateInTheTaskListPreventsTheCleanup() throws {
         try send(.userPrompt)
         for id in ["teammate", "lost"] { try send(.subagentStart, agent: id, secondsAgo: 60) }
+        try sendLaunch(of: "lost")
 
         try endTurn(tasks: ["task-007": "teammate"])
         XCTAssertEqual(rows, ["teammate", "lost"])

@@ -156,6 +156,8 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
     /// Task descriptions by agent id. Kept apart from the rows, because a link can arrive before its agent's row
     /// and an agent can return after its row was removed.
     public internal(set) var subagentDescriptions: [String: String] = [:]
+    /// Agents known to be launched by the main agent itself rather than by another subagent.
+    public internal(set) var agentIdsLaunchedByMainAgent: Set<String> = []
 
     public init(
         id: String,
