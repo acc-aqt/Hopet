@@ -17,15 +17,15 @@ The table below lists every hook Claude Code publishes, per the official docs, a
 
 | # | Hook name | When it fires | Key stdin fields | Can block? | Hopet v0.1 |
 | -- | --- | --- | --- | --- | --- |
-| 1 | `SessionStart` | Session starts or resumes | `source` (startup/resume/clear/compact), `model` | No | ✅ registered → `session_start` |
-| 2 | `SessionEnd` | Session terminates | `reason` (clear/resume/logout/prompt_input_exit/...) | No | ✅ registered → `session_end` (evicts the corresponding bubble) |
+| 1 | `SessionStart` | Session starts or resumes | `source` (startup/resume/clear/compact), `model` | No | ✅ registered → `session_start`. After a compaction the session goes on, any other start replaces it; see [architecture.md §7.2](./architecture.md#72-transition-rationale) |
+| 2 | `SessionEnd` | Session terminates | `reason` (clear/resume/logout/prompt_input_exit/...) | No | ✅ registered → `session_end` (removes the session with its bubble; open requests go back to Claude) |
 | 3 | `UserPromptSubmit` | User submits a prompt | `prompt` text | ✅ can block | ✅ registered → `user_prompt` (does not block, observe only). Also fires when a background subagent reports back; see [architecture.md §7.4](./architecture.md#74-subagent-events) |
 | 4 | `UserPromptExpansion` | Slash command expansion | `command_name`, `expansion_type`, `command_args` | ✅ | ⛔ not subscribed in v0.1 |
 | 5 | `PreToolUse` | Before a tool call | `tool_name`, `tool_input`, `tool_use_id` | ✅ allow/deny/ask/defer | ✅ registered (routes AskUserQuestion → `ask_user`, others → `pre_tool_use`). The `tool_input` of `SubagentHandback` is an agent's report and is not forwarded, whatever the hook, see [architecture.md §8.4.3](./architecture.md#843-the-payload-allow-list) |
 | 6 | `PermissionRequest` | Permission dialog appears | `tool_name`, `tool_input`, `permission_suggestions` | ✅ allow/deny | ✅ registered → `permission_ask` |
 | 7 | `PermissionDenied` | Auto-denied in auto mode | `tool_name`, `tool_input` | No | ⛔ not subscribed in v0.1 (v0.2 may consider a separate animation) |
 | 8 | `PostToolUse` | Tool succeeded | `tool_name`, `tool_input`, `tool_response`, `duration_ms` | ✅ block/feedback | ✅ registered (routes AskUserQuestion → `ask_user_resolved`, others → `post_tool_use`). Of `tool_response`, only the `agentId` of the `Agent` tool is forwarded, see [architecture.md §8.4.3](./architecture.md#843-the-payload-allow-list) |
-| 9 | `PostToolUseFailure` | Tool failed | `tool_name`, `tool_input`, `error`, `is_interrupt`, `duration_ms` | No | ✅ registered → `error` (clears pending bubbles, no state change; see §1.1 note 2) |
+| 9 | `PostToolUseFailure` | Tool failed | `tool_name`, `tool_input`, `error`, `is_interrupt`, `duration_ms` | No | ✅ registered → `error` (releases the agent's open requests, no state change; see §1.1 note 2) |
 | 10 | `PostToolBatch` | A batch of parallel tools completed | (batch metadata) | ✅ | ⛔ not subscribed in v0.1 |
 | 11 | `Notification` | A notification is sent | `notification_type` | No | ⛔ not subscribed. Formerly used as a compatibility fallback for `PermissionRequest`, but in actual Claude versions both hooks fire concurrently, delivering the same permission event twice; now only `PermissionRequest` is trusted, and without it we degrade to no bubble. |
 | 12 | `SubagentStart` | Subagent starts or resumes, or an in-process teammate handles a message; not sent for the built-in `web-fetch` agent, and neither is `SubagentStop` | `agent_id`, `agent_type` | No | ✅ registered → `subagent_start` (adds a row to the subagent list, see [architecture.md §7.4](./architecture.md#74-subagent-events)) |
@@ -52,7 +52,7 @@ Rows marked ✅ in the §1 table are subscribed. The registrations, including th
 
 > Note 1: Earlier versions also registered `Notification --require notification_type=permission_prompt` as a compatibility fallback for `PermissionRequest`; in practice it fired concurrently with `PermissionRequest`, delivering the same permission request twice, so it was removed entirely.
 >
-> Note 2: the two failure hooks use distinct events because they mean different things. `PostToolUseFailure` → `error` includes non-zero exits from commands like `grep`/`head` and fires far too often; switching the seal to `error-interrupted` every time would make users think the session had failed, so `error` only releases the agent's open requests ([architecture.md §7.2](./architecture.md#72-transition-rationale)) and leaves the `PetState` unchanged. `StopFailure` → `stop_failure` means the turn really is over: it also clears pending bubbles and moves the session to `errorInterrupted` until the next `user_prompt` or `session_start`.
+> Note 2: the two failure hooks use distinct events because they mean different things. `PostToolUseFailure` → `error` includes non-zero exits from commands like `grep`/`head` and fires far too often; switching the seal to `error-interrupted` every time would make users think the session had failed, so `error` only releases the agent's open requests ([architecture.md §7.2](./architecture.md#72-transition-rationale)) and leaves the `PetState` unchanged. `StopFailure` → `stop_failure` means the turn really is over: it releases the main agent's open requests, while those of background subagents stay, and moves the main agent to `errorInterrupted` until the next `user_prompt` or `session_start`.
 >
 > Note 3: hooks written by an older Hopet are replaced at launch, unless the user uninstalled the hooks: `HookInstaller.isUpToDate` compares the installed commands with `claudeHooks(emitPath:)`, so routing changes reach existing installations. Hopet commands under an event that is no longer registered, such as the `Notification` hook of note 1, count as outdated and are removed too. Only Hopet's own commands are touched, even when a user command shares their group.
 
@@ -139,6 +139,7 @@ Each fact has exactly one owner. For the facts below the owner is Swift code, an
 | State priority | `PetState.priority` | `SessionBehaviourTests` | §2 |
 | Leader choice and tie-break | `PetAggregator.recompute()` | `SessionBehaviourTests` | §2.2, §3 |
 | State transitions | `SessionStateMachine.nextState(from:event:)` | `SessionBehaviourTests` | [architecture.md §7](./architecture.md#7-session-state-machine) |
+| Events that release open requests | `EventRouter.releaseSettledRequests` | `RequestQueueTests` | [architecture.md §7.2](./architecture.md#72-transition-rationale) |
 | Shown state of a session with requests or subagents | `SessionStateMachine.shownState` | `BusySessionTests`, `RequestQueueTests` | [architecture.md §7.2](./architecture.md#72-transition-rationale) |
 | Event kinds | `EventKind` | — | §1 |
 | Payload allow-list | `allowedKeys` and `allowedBackgroundTaskKeys` in `Sources/hopet-emit/main.swift` | `EmitPayloadTests` | [architecture.md §8.4.3](./architecture.md#843-the-payload-allow-list) |

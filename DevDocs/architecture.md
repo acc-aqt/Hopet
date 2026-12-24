@@ -352,7 +352,7 @@ stateDiagram-v2
     errorInterrupted --> working: next prompt
 ```
 
-> The `error` event is **not in the state diagram**: `PostToolUseFailure` includes non-zero exits from commands such as `grep` / `head` / `ls` and fires far too often, so `error` only clears a pending permission / answer card (§7.2), and **the current `PetState` stays unchanged**. A turn ended by an API error arrives as the separate `stop_failure` event.
+> The `error` event is **not in the state diagram**: `PostToolUseFailure` includes non-zero exits from commands such as `grep` / `head` / `ls` and fires far too often, so `error` only releases open requests of the agent whose tool failed (§7.2), and **the current `PetState` stays unchanged**. A turn ended by an API error arrives as the separate `stop_failure` event.
 
 ### 7.2 Transition Rationale
 
@@ -370,11 +370,11 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 - **`session_end` is not a transition**: `EventRouter` removes the session from the registry, which retires its bubble and re-aggregates the pet.
 - **Timer-driven changes** (`responding` → `thinking`, `completed` → `idle`) have no hook event and live in the timers, see §7.3.
 
-**The shown state.** `Session.mainAgentState` moves with the events of the main agent. What the session shows, `Session.currentState`, is derived from it by `SessionStateMachine.shownState`, in this order:
+**The shown state.** `Session.mainAgentState` moves with the events of the main agent. What the session shows, `Session.currentState`, is derived from it, the open requests and the running subagents. `SessionStateMachine.shownState` owns the rules. The reasons:
 
-1. An open request shows its waiting state, because it needs the user.
-2. A main agent that is at work, or whose turn failed, shows its own state. Subagent tool calls would make the pet flicker, and an API error must not disappear behind background work.
-3. A main agent at rest shows `toolUse` while subagents are running, so the pet does not look finished before the work is.
+- An open request beats everything, because it needs the user.
+- Subagents do not hide a main agent that is at work, or their tool calls would make the pet flicker. They do not hide a failed turn either: an API error must not disappear behind background work.
+- Behind a main agent at rest, running subagents make the session look busy, so the pet does not seem finished before the work is.
 
 `SessionRegistry.patch` derives the state again after every change of a session. No event handler or timer has to think of it, whichever way an agent appears, returns, finishes or is cleaned up.
 
@@ -382,18 +382,20 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 
 **Request queue.** Several agents of one session can ask at the same time, so `Session.pendingRequests` keeps all open permission, plan and AskUserQuestion requests in arrival order. The bubble and the notch show the first one; answering it brings up the next. `Session.requestCaption` is the line on the card that gives the position and the requesting subagent.
 
-- While the queue is not empty, the session shows the waiting state of its first request.
-- Events of the main agent still count during that time, but they only move `mainAgentState`. When the queue is empty, the session shows what follows from that state and the running subagents.
+- Events of the main agent still count while the queue is not empty, but they only move `mainAgentState`. When the queue is empty, the session shows what follows from that state and the running subagents.
 - A request of the main agent sets that state to `responding`: the request proves that the turn is running. A request of a subagent leaves it alone, so a session whose turn had already ended is busy only as long as subagents run.
 
-**Releasing requests.** A card must not outlive its request, or its buttons would do nothing. Releasing a request closes its held connection without a reply and takes it out of the queue. It happens on:
+**Releasing requests.** A card must not outlive its request, or its buttons would do nothing. Releasing a request closes its held connection without a reply and takes it out of the queue. `EventRouter.releaseSettledRequests` owns the list of events that do this. The reasons:
 
-- `post_tool_use`, `error`, `ask_user_resolved`: the tool ran, failed or was answered, so the decision was made elsewhere. This releases only requests of the agent that sent the event, including subagents, whose events are otherwise dropped (§7.4).
-- `stop`, `stop_failure`: the main turn is over, so the main agent's requests no longer wait for an answer. Background subagents outlive the turn, so their requests stay and the session keeps its waiting state.
-- `subagent_stop`: that subagent is done, so its own requests are released. Those of other agents stay.
-- `user_prompt`: a new turn has started, so requests the main agent left behind belong to an earlier one. An interrupted turn sends no `Stop` hook, which makes the prompt the first sign that it is over. Subagent requests stay.
-- A disconnect of `hopet-emit`: removes only the request of that connection.
-- Removal of the session, whatever the reason: all its requests are released. `PermissionPrompter` listens to the registry's `.removed` broadcast, so code that removes a session does not have to think of its requests. A `session_start` for a known session, for example after a resume, replaces that session and counts as a removal. The exception is a compaction (`source` is `compact`): it continues the session in place, so the requests of background subagents stay open.
+- An event releases only requests of the agent that sent it. It says nothing about the others: background subagents outlive the main turn and still wait for their answers after it.
+- The end of a tool call shows that the decision was made elsewhere, and the end of an agent's turn that nothing waits for one any more.
+- A new prompt counts as the end of the previous turn, because an interrupted turn sends no `Stop` hook. The prompt is then the first sign that it is over.
+- During a compaction the main agent makes no tool calls, so a request it still has open is left over.
+
+Two releases do not depend on an event of the agent:
+
+- A disconnect of `hopet-emit` removes only the request of that connection.
+- The removal of a session releases all its requests, whatever the reason. `PermissionPrompter` listens to the registry's `.removed` broadcast, so code that removes a session does not have to think of its requests. A `session_start` for a known session, for example after a resume, replaces that session and counts as a removal. The exception is a compaction (`source` is `compact`): it continues the session in place, so the requests of background subagents stay open.
 
 The hooks do not say which request a tool event belongs to. When one agent runs tools in parallel, the end of one tool therefore also releases that agent's request for another. Nothing is lost: Claude shows its own prompt for it.
 
