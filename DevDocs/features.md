@@ -323,6 +323,7 @@ While a session has subagents, its default card ends with a line such as `2 agen
 - A running agent is taken off the list when the main turn ends and Claude no longer names it as a background task (unless another listed agent may have launched it), or when it sends no events for 10 minutes. One that is still working, for example inside a long command, returns with its next event
 - At most five rows are visible; with more, the list scrolls and shows a pixel scroll thumb
 - The list starts collapsed and never opens by itself. The choice is kept per session until the session ends or Hopet quits, also while a request card replaces the default card or after the bubble was dismissed
+- Claude Code's built-in `web-fetch` agent is not listed
 - The list is read-only, and the notch does not show it
 
 Which events change the list, and why, is in [architecture.md §7.4](./architecture.md#74-subagent-events).

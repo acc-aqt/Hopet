@@ -102,6 +102,21 @@ final class BusySessionTests: HookEventTestCase {
         assertShown(.idle)
     }
 
+    /// Claude Code's built-in web-fetch agent sends no start or stop event, only its tool calls and requests.
+    func testWebFetchAgentDoesNotKeepTheSessionBusy() throws {
+        try send(.userPrompt)
+        try send(.preToolUse, agent: "w", agentType: "web-fetch", payload: ["tool_name": "WebFetch"])
+        let hook = try askPermission(agent: "w", agentType: "web-fetch")
+        assertShown(.permissionPrompt)
+        prompter.resolve(sessionId: "main", requestId: "r1", decision: "allow")
+        XCTAssertEqual(hook.outcome(), .replied(#"{"decision":"allow","requestId":"r1","schema":1}"#))
+        try send(.postToolUse, agent: "w", agentType: "web-fetch", payload: ["tool_name": "WebFetch"])
+        XCTAssertEqual(rows, [])
+
+        try send(.stop)
+        assertShown(.completed)
+    }
+
     // MARK: - Lost stop events
 
     func testTurnEndThatRemovesTheLastSubagentIsCelebrated() throws {
