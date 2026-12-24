@@ -78,6 +78,31 @@ Aider, etc.).
 - **Leader highlight** — the session driving the current pet state is
   visually distinguished, so the answer to "which one is asking?" is
   always one glance away
+- **Busy until the work is done** — while subagents outlast the main
+  turn, the pet keeps playing the tool animation; it celebrates only when
+  a turn ends with no subagents running
+
+### Subagents
+
+- **Expandable list in the session bubble** — a line such as `3 agents`
+  counts the running subagents; click it to see each one's task, elapsed
+  time, and current tool. Finished agents stay listed, dimmed, until your
+  next prompt
+- **Request queue** — when several agents ask at once, their permission
+  requests, plans, and questions are answered one after another, oldest
+  first. The card shows the position (`1 of 3`) and which subagent is
+  asking (`from Explore`), in the bubble and in the notch
+
+Known limits:
+
+- A foreground agent shows only its type, such as `Explore`, while it is
+  running; its task description appears when it finishes
+- Claude Code's built-in `web-fetch` agent is not listed
+- An agent inside a single command that runs longer than 10 minutes can
+  disappear from the list until its next event
+- If one agent has several open requests, answering one can send its
+  others back to the terminal
+- The notch shows requests, but not the list
 
 ### Hook integration
 
