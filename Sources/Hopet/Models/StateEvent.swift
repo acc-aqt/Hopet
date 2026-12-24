@@ -29,8 +29,8 @@ public struct StateEvent: Codable, Sendable {
     public let terminalSessionId: String?
     public let payload: [String: AnyCodable]?
     public let requestId: String?
-    /// Detected on the hopet-emit side from signals in the hook payload such as agent_id / subagent_id / parent_session_id.
-    /// EventRouter drops such state events and reroutes synchronous requests to the main session (architecture.md §7.4).
+    /// Set by hopet-emit when the hook input carries an `agent_id`. The event still has its parent's session id.
+    /// EventRouter drops such state events and processes requests on the parent session (architecture.md §7.4).
     public let isSubagent: Bool?
 
     public init(
@@ -109,6 +109,11 @@ extension StateEvent {
         anyValue(forKey: key) as? String
     }
 
+    /// The hook connection stays open for a decision, see `requestId`.
+    public var isSyncRequest: Bool {
+        (event == .permissionAsk || event == .askUser) && requestId?.isEmpty == false
+    }
+
     /// Returns a copy with only the `event` field replaced, used for event normalization at the router entry.
     public func normalized(event newEvent: EventKind) -> StateEvent {
         StateEvent(
@@ -123,25 +128,6 @@ extension StateEvent {
             payload: payload,
             requestId: requestId,
             isSubagent: isSubagent
-        )
-    }
-
-    /// Copy with sessionId replaced and the isSubagent flag cleared.
-    /// Used to route sync hooks triggered by a subagent (permission_ask / askUser) to the main session of its transcript
-    /// to attach a bubble - from the user's perspective, a subagent's tool call is still "the main session waiting for your answer".
-    public func reroute(toSessionId newId: String) -> StateEvent {
-        StateEvent(
-            sessionId: newId,
-            tool: tool,
-            event: event,
-            timestamp: timestamp,
-            cwd: cwd,
-            terminalApp: terminalApp,
-            terminalTty: terminalTty,
-            terminalSessionId: terminalSessionId,
-            payload: payload,
-            requestId: requestId,
-            isSubagent: false
         )
     }
 }

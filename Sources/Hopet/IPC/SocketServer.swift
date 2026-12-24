@@ -24,7 +24,7 @@ public final class SocketServer {
         private var disconnectSource: DispatchSourceRead?
         private var disconnectHandler: (@Sendable () -> Void)?
 
-        fileprivate init(fd: Int32, monitorQueue: DispatchQueue) {
+        init(fd: Int32, monitorQueue: DispatchQueue) {
             self.fd = fd
             self.monitorQueue = monitorQueue
         }

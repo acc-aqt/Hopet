@@ -207,7 +207,6 @@ public final class SceneRouter {
                 "remove sid=\(s.id.hopetShortId) tool=\(s.tool.rawValue) state=\(s.currentState.rawValue)")
             permissionPrompter.cancelPending(sessionId: s.id)
             registry.remove(s.id)
-            router.purgeTranscriptMaps(for: s.id)
         }
     }
 }

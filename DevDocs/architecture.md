@@ -196,7 +196,7 @@ flowchart LR
 - `FrameCodec` — length-prefixed JSON frame encoding/decoding
 - `EventRouter` (@MainActor) — applies `StateEvent`s to `SessionRegistry`; additionally:
   - Drops events while the listener toggle is off
-  - Drops or reroutes subagent events (§7.4)
+  - Drops subagent state events and processes subagent requests on the parent session (§7.4)
   - Removes dead sessions of the same directory when a session starts (`pruneStaleSiblings`, §7.3)
   - Clears pending cards that were resolved elsewhere (`PermissionPrompter.cancelPending`, §7.2)
 
@@ -271,7 +271,7 @@ The declarations live in `Sources/Hopet/Models/`; this section explains only wha
 
 `Session` in `Sources/Hopet/Models/Session.swift`. Fields whose meaning is not obvious:
 
-- **`id`**: the `session_id` from the hook. When it is missing, `hopet-emit` generates `anon-<8 characters>`; such events cannot be matched to later ones, so state events with this id are dropped instead of creating a new bubble each time.
+- **`id`**: the `session_id` from the hook. When it is missing, `hopet-emit` generates `anon-<8 characters>`; such events cannot be matched to later ones, so events with this id are dropped instead of creating a new bubble each time, and requests are handed back to Claude (§7.4).
 - **`title`**: the first 32 characters of the **latest** prompt, without the leading context blocks an IDE adds (`<ide_selection>` and similar), so it follows the conversation. `displayTitle` falls back to the last directory name.
 - **`terminalApp` / `terminalTty` / `terminalSessionId`**: the `TERM_PROGRAM` value (for example `iTerm.app`, not a bundle id), the tty, and `ITERM_SESSION_ID` or `TERM_SESSION_ID` of the hook process. They are informational: only the tty is used, in one trace line.
 - **`lastActivityAt`**: time of the last event of any kind; drives the cleanup rules in §7.3. `stateSince` only changes with the state.
@@ -292,7 +292,7 @@ Three fields hold a card that waits for the user. `pendingKind` picks the one to
 `StateEvent` and `EventKind` in `Sources/Hopet/Models/StateEvent.swift`; which hook sends which event is in [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks). Two optional fields control routing:
 
 - **`requestId`**: set by `hopet-emit` only for `permission_ask`. It marks a synchronous request whose connection stays open for the reply.
-- **`isSubagent`**: set when `hopet-emit` finds a subagent marker in the hook input (§7.4).
+- **`isSubagent`**: set when the hook input carries an `agent_id` (§7.4).
 
 The reverse channel (Hopet → `hopet-emit`) has exactly one message, `PermissionResponse` in the same file. Its `decision` is `allow`, `deny` or `ask`; `ask` hands the request back to Claude's own prompt. `reason` is the feedback text on a deny, and `updatedInput` carries the AskUserQuestion answers.
 
@@ -349,6 +349,7 @@ stateDiagram-v2
 Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook sends which event is in [hooks-and-priority.md §1](./hooks-and-priority.md#1-complete-set-of-claude-code-hooks). The transitions that are not obvious from the code:
 
 - **Leaving `idle` without a prompt** (`pre_tool_use`, `permission_ask`, `ask_user`): a cold start. A session Hopet has not seen before is created in `idle` by the first event that starts a flow (§6.5), for example after an app restart or on a host that sent no `SessionStart`. Without these transitions the bubble would expand while the pet stayed idle.
+- **`permission_ask` / `ask_user` from `completed` and `errorInterrupted`**: a background subagent can ask after its parent's turn has ended (§7.4). The open request needs the user, so it replaces both.
 - **`user_prompt` from any state**: a new prompt proves the turn is running again. It is how `errorInterrupted` clears, and the fallback when the `PostToolUse` that should end `askUser` was missed.
 - **Leaving `permissionPrompt` / `askUser` without a hook event**: a decision in the bubble or notch moves the session back to `responding` at once, because the matching `PostToolUse` may come late or never. The same happens when `hopet-emit` disconnects before the user decided, for example because Claude Code ended the hook.
 - **`stop` from `permissionPrompt` / `askUser`**: Claude can end the turn while a decision is still open, so these states must not wait for a resolution that never comes.
@@ -378,21 +379,17 @@ Every transition is in `SessionStateMachine.nextState(from:event:)`; which hook 
 
 > Hopet **does not assume** hook scripts send heartbeats. "No events for x seconds" never changes what state a session shows, except for the thinking upgrade; it only decides when a session is considered dead.
 
-### 7.4 Subagent Rerouting
+### 7.4 Subagent Events
 
-A subagent does not get its own bubble — from the user's point of view, it is part of the main session. `EventRouter` treats an event as coming from a subagent if one of these holds:
+A subagent does not get its own bubble — from the user's point of view, it is part of its session. Claude Code sends subagent events with the parent's session id and adds an `agent_id` and `agent_type`. Only the `agent_id` marks a subagent: `hopet-emit` turns it into `isSubagent`, and `EventRouter` looks at nothing else. The `agent_type` alone is no marker, because main sessions started with `claude --agent` send it too.
 
-- `isSubagent` is set: `hopet-emit` found one of the subagent markers (`subagentSignals` in `Sources/hopet-emit/main.swift`) in stdin.
-- The session id starts with `anon-` (§6.2).
-- Another session id was seen first for the same `transcript_path`. The first one counts as the main session of that transcript.
+- **State events** from a subagent are dropped, so the main bubble does not flicker with the subagent's tool calls. They create no session.
+- **Requests** (permission, AskUserQuestion) must reach the user, so they are processed on the parent session like its own: the session enters `permissionPrompt` / `askUser` and the card attaches to its bubble. The one difference is that the session keeps its directory, because a subagent can run in its own worktree.
 
-State events from a subagent are dropped, so the main bubble does not flicker with the subagent's tool calls. Synchronous requests (permission, AskUserQuestion) must reach the user, so they are rerouted:
+A request never waits unseen:
 
-1. Look up the main session of the `transcript_path`.
-2. If its id differs from the event's, rewrite the event with `StateEvent.reroute(toSessionId:)`, which also clears the subagent flag.
-3. Process it like an event of the main session → the state changes and the card attaches to the main bubble.
-
-Known gaps: when a flagged request already carries the main session's id, the card appears but the state does not change. When no main session is known, no card appears and the request stays open until `hopet-emit` or the app exits.
+- If the session is unknown, for example after an app restart, the request creates it (§6.5), so the card has a bubble.
+- If the hook input had no session id (`anon-`, §6.2), nothing later could be matched to the request. `EventRouter` closes the connection at once and Claude shows its own prompt.
 
 ### 7.5 Aggregated Pet State (multiple sessions → single pet)
 
@@ -485,7 +482,7 @@ The decision of "which hook maps to which event" lives in these flags inside set
 `hopet-emit` copies only allow-listed fields of the Claude hook stdin into `StateEvent.payload` and drops everything else, to reduce exposure of sensitive data (§10.3). The list is owned by `allowedKeys` in `Sources/hopet-emit/main.swift`.
 
 - String values are cut to 256 characters. Dotted entries such as `tool_input.command` are copied as separate, equally cut fields. The nested `tool_input` object is passed whole, because the permission card must not be limited to 256 characters (its own limits are in [features.md §3.4.1](./features.md#341-permissionrequest-auto-expand)) and the AskUserQuestion card needs the full question list.
-- The subagent markers are included so Hopet can reroute subagent events (§7.4).
+- `agent_id` and `agent_type` are included so Hopet can tell which agent sent an event (§7.4).
 - `assistant_message` is not in the list: `hopet-emit` adds it itself for the `Stop` hook, from stdin or from the transcript.
 
 ### 8.5 Codex Hooks (removed)

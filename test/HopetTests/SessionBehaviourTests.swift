@@ -140,12 +140,12 @@ final class SessionBehaviourTests: XCTestCase {
         assertTransitions(on: .postToolUse, from: [.toolUse, .permissionPrompt], to: .responding)
     }
 
-    func testPermissionAskEntersPermissionPromptFromActiveStatesAndIdle() {
-        assertTransitions(on: .permissionAsk, from: [.responding, .thinking, .toolUse, .idle], to: .permissionPrompt)
+    func testPermissionAskEntersPermissionPromptUnlessAlreadyWaiting() {
+        assertTransitions(on: .permissionAsk, from: [.responding, .thinking, .toolUse, .idle, .completed, .errorInterrupted], to: .permissionPrompt)
     }
 
-    func testAskUserEntersAskUserFromActiveStatesAndIdle() {
-        assertTransitions(on: .askUser, from: [.responding, .thinking, .toolUse, .idle], to: .askUser)
+    func testAskUserEntersAskUserUnlessAlreadyWaiting() {
+        assertTransitions(on: .askUser, from: [.responding, .thinking, .toolUse, .idle, .completed, .errorInterrupted], to: .askUser)
     }
 
     func testAskUserResolvedOnlyLeavesAskUser() {

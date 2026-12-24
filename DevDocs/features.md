@@ -38,7 +38,7 @@
 | Desktop pet (**single global instance** for all sessions) | ✅ draggable, position remembered | |
 | Session bubbles (**vertical stack above the pet's head, scrollable**, one bubble = one active session) | ✅ | |
 | State aggregation (multiple sessions → single pet, by priority) | ✅ see [hooks-and-priority.md](./hooks-and-priority.md) | |
-| Subagent synchronous hooks rerouted to the main session | ✅ `EventRouter` finds the main session via `transcript_path`; subagents do not create bubbles | |
+| Subagent requests shown on the main session | ✅ Permission requests and questions put the parent session into the waiting state; other subagent events do not create bubbles | |
 | Click the pet itself → start a new session | ⛔ out of scope (see [architecture.md §12.5](./architecture.md#125-about-free-form-message-input-in-bubbles--a-feature-not-done-in-v01)) | |
 | PermissionRequest decisions (Deny / Handoff / Allow) in the bubble and the notch | ✅ synchronous reply over the hook socket, works across all hosts | |
 | AskUserQuestion answer card in the bubble and the notch | ✅ hook replies with `updatedInput.answers`, works across all hosts | |
