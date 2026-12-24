@@ -185,7 +185,7 @@ When Claude triggers the `PermissionRequest` hook (e.g., to run a tool that need
 4. Deny and Allow are written back over the same suspended socket, and hopet-emit prints: `{ "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": { "behavior": "allow"|"deny" } } }`. A deny with a reason (from the plan card) adds it as `message`
 5. Claude receives the decision and continues. For **Handoff**, hopet-emit prints `{}` and Claude falls back to its own TUI prompt; the same happens when Hopet is not running or the listener is off
 
-`ExitPlanMode` uses the same path with its own card. The bubble shows the plan, **Run the plan** (allow), **Keep planning** (deny) and a feedback field whose text becomes the deny reason; the notch shows the plan with **Keep Planning** and **Approve**.
+`ExitPlanMode` uses the same path with its own card. The bubble shows the plan, **Run the plan** (allow), **Keep planning** (deny) and a feedback field whose text becomes the deny reason; the notch shows the plan with **Keep Planning** and **Approve**. For an approved plan, hopet-emit adds the original `tool_input` as `updatedInput`: without it, Claude ignores the approval and shows its own prompt.
 
 Works across all hosts — iTerm / Apple Terminal / VS Code / Cursor embedded terminals / Ghostty / Warp, etc. — because this path is protocol-level and unrelated to terminal injection.
 

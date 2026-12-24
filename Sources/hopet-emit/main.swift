@@ -592,6 +592,8 @@ func recvAll(_ fd: Int32, count: Int) -> Data? {
 /// - Regular permission: decision = "allow" | "deny", optionally with a reason (only deny uses message).
 /// - AskUserQuestion answer: decision = "allow" with updatedInput; hookSpecificOutput.decision
 ///   looks like `{ behavior: "allow", updatedInput: { ...original tool_input, answers: { question: answer } } }`.
+/// - Approved plan: Claude ignores an "allow" for ExitPlanMode without updatedInput and shows its own prompt,
+///   so the original tool_input is sent back.
 /// - Other cases (ask / timeout / parse failure): output {} so Claude uses its default UI.
 func emitDecision(_ decision: String?, reason: String? = nil, updatedInput: Any? = nil) -> Never {
     guard let decision, decision == "allow" || decision == "deny" else {
@@ -622,8 +624,9 @@ guard let body = recvAll(fd, count: Int(respLen)),
       let decision = obj["decision"] as? String else {
     emitDecision(nil)
 }
+let approvesPlan = decision == "allow" && stringify(value(at: "tool_name", in: hookJson)) == "ExitPlanMode"
 emitDecision(
     decision,
     reason: obj["reason"] as? String,
-    updatedInput: obj["updatedInput"]
+    updatedInput: approvesPlan ? hookJson["tool_input"] : obj["updatedInput"]
 )
