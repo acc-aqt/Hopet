@@ -13,6 +13,8 @@ public enum EventKind: String, Codable, Sendable {
     case stop            = "stop"
     case stopFailure     = "stop_failure"
     case error           = "error"
+    case subagentStart   = "subagent_start"
+    case subagentStop    = "subagent_stop"
 }
 
 /// Request frame from hopet-emit → hopetd.sock. schema = 1.
@@ -30,7 +32,8 @@ public struct StateEvent: Codable, Sendable {
     public let payload: [String: AnyCodable]?
     public let requestId: String?
     /// Set by hopet-emit when the hook input carries an `agent_id`. The event still has its parent's session id.
-    /// EventRouter drops such state events and processes requests on the parent session (architecture.md §7.4).
+    /// EventRouter uses such state events only for the subagent list and processes requests on the parent session
+    /// (architecture.md §7.4).
     public let isSubagent: Bool?
 
     public init(

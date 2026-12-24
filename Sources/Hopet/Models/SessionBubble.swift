@@ -17,6 +17,9 @@ public struct SessionBubble: Identifiable, Sendable {
     public var pendingPermission: PendingPermission?
     /// `Session.requestCaption` of the shown request.
     public var requestCaption: String?
+    /// In display order; the default card shows them as a collapsed line or a list.
+    public var subagents: [Subagent]
+    public var isSubagentListExpanded: Bool
 
     public init(
         id: String,
@@ -29,7 +32,9 @@ public struct SessionBubble: Identifiable, Sendable {
         pendingQuestion: String? = nil,
         pendingAskUser: PendingAskUser? = nil,
         pendingPermission: PendingPermission? = nil,
-        requestCaption: String? = nil
+        requestCaption: String? = nil,
+        subagents: [Subagent] = [],
+        isSubagentListExpanded: Bool = false
     ) {
         self.id = id
         self.tool = tool
@@ -42,6 +47,8 @@ public struct SessionBubble: Identifiable, Sendable {
         self.pendingAskUser = pendingAskUser
         self.pendingPermission = pendingPermission
         self.requestCaption = requestCaption
+        self.subagents = subagents
+        self.isSubagentListExpanded = isSubagentListExpanded
     }
 
     /// Identity of the shown request card; nil when no request is open.

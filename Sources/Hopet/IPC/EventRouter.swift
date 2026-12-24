@@ -22,26 +22,30 @@ public final class EventRouter {
     }
 
     /// Events that never touch a session: they are dropped, and a request among them is handed back to Claude.
+    /// Subagent events are dropped too while their session has no bubble, so a dismissed bubble stays closed.
     /// See architecture.md §7.4.
     private func dropReason(_ event: StateEvent) -> String? {
         // hopet-emit's fallback for a missing session_id. It is new on every event, so nothing later could
         // resolve a session or card created for it.
         if event.sessionId.hasPrefix("anon-") { return "anonymous" }
-        if event.isSubagent == true && !event.isSyncRequest { return "subagent" }
+        if event.isSubagent == true, !event.isSyncRequest, registry.session(event.sessionId) == nil {
+            return "subagent-without-session"
+        }
         return nil
     }
 
     /// Signals that the agent's open requests no longer wait for an answer in Hopet:
     /// - postToolUse: the tool for the last PermissionRequest actually ran (user allowed in the terminal).
     /// - error: the tool failed (including the user denying / cancelling in the terminal).
-    /// - stop, stopFailure: the agent's turn ended, normally or by an API error.
+    /// - stop, stopFailure, subagentStop: the agent's turn ended, normally or by an API error.
     /// - userPrompt: a new turn started. An interrupted turn sends no stop event.
+    /// - sessionStart: the main agent is between tool calls. Matters for a compaction, which keeps the session.
     /// - askUserResolved: AskUserQuestion has been answered (on either side).
-    /// Subagent events are otherwise dropped, but they release the subagent's own requests.
-    /// Runs before the state transition: an emptied queue shows the state behind it, which `completed` then replaces.
+    /// Subagent events release only the subagent's own requests.
+    /// Runs before the state transition, because `completed` is skipped while a request is open.
     private func releaseSettledRequests(_ event: StateEvent) {
         switch event.event {
-        case .postToolUse, .error, .stop, .stopFailure, .userPrompt, .askUserResolved:
+        case .postToolUse, .error, .stop, .stopFailure, .subagentStop, .userPrompt, .sessionStart, .askUserResolved:
             permissionPrompter.releaseRequests(sessionId: event.sessionId, agentId: event.agentId)
         default:
             break
@@ -64,11 +68,20 @@ public final class EventRouter {
             return
         }
         HopetLog.trace("event", "tool=\(event.tool.rawValue) evt=\(evt) sid=\(sid)")
+        linkLaunchedSubagent(event)
+        if event.isSubagent == true {
+            // A request needs the user, so it also changes the state of its session.
+            if event.isSyncRequest { handleStateEvent(event) }
+            trackSubagent(event)
+            registry.patch(event.sessionId) { $0.lastActivityAt = event.timestamp }
+            return
+        }
         switch event.event {
         case .sessionStart:
             handleSessionStart(event)
         case .sessionEnd:
             registry.remove(event.sessionId)
+            registry.forgetSubagentListChoice(of: event.sessionId)
         default:
             handleStateEvent(event)
         }
@@ -137,20 +150,103 @@ public final class EventRouter {
 
     // MARK: -
 
+    /// Claude Code's built-in agent sends tool events and requests, but no start or stop, so its row would never finish.
+    private static let untrackedAgentType = "web-fetch"
+
+    /// An agent delivers its report with this tool as its last act. The end of the call regularly arrives after the
+    /// agent's stop, so the call does not show that an agent without a running row works.
+    private static let reportToolName = "SubagentHandback"
+
+    /// Updates the row of the agent that sent the event. See architecture.md §7.4.
+    private func trackSubagent(_ event: StateEvent) {
+        guard let id = event.agentId else { return }
+        let type = event.stringValue(forKey: "agent_type") ?? ""
+        guard type != Self.untrackedAgentType else { return }
+        let activity = Self.activity(of: event)
+        registry.patch(event.sessionId, at: event.timestamp) { s in
+            let known = s.subagents[id]
+            if event.stringValue(forKey: "tool_name") == Self.reportToolName, known?.isRunning != true { return }
+            switch event.event {
+            case .subagentStart:
+                s.subagents.markRunning(id, type: type, at: event.timestamp)
+            case .subagentStop:
+                s.subagents.markFinished(id, at: event.timestamp)
+            case .preToolUse, .permissionAsk, .askUser:
+                // Hook processes overlap: a call from before the stop can arrive after it.
+                if let finishedAt = known?.finishedAt, event.timestamp <= finishedAt { return }
+                s.subagents.markRunning(id, type: type, at: event.timestamp)
+                s.subagents.beginActivity(id, activity)
+            case .postToolUse, .error, .askUserResolved:
+                // The end of a call does not show that a finished agent works again.
+                if known == nil { s.subagents.markRunning(id, type: type, at: event.timestamp) }
+                s.subagents.endActivity(id, activity)
+            default:
+                break
+            }
+            s.subagents.noteEvent(id, at: event.timestamp)
+        }
+    }
+
+    /// `hopet-emit` waits up to 5 s for the transcript before it sends the stop, so the task list is older than the
+    /// event and can miss agents that started in the meantime.
+    private static let backgroundTaskListMaxAge: TimeInterval = 10
+
+    /// At the end of a main turn, Claude reports all tasks that go on in the background. A missing list says nothing
+    /// about the agents, an empty one means that none is left. See architecture.md §7.4.
+    private static func removeSubagentsMissingFromBackgroundTasks(_ event: StateEvent, in session: inout Session) {
+        guard let tasks = event.anyValue(forKey: "background_tasks") as? [[String: Any]] else { return }
+        let taskIds = Set(tasks.compactMap { $0["id"] as? String })
+        // It is not documented that the task id of a teammate is its agent id. If one matches no agent, any row could be it.
+        let agentIds = Set(session.subagents.agents.map(\.id))
+        let teammateIds = tasks.filter { $0["type"] as? String == "teammate" }.compactMap { $0["id"] as? String }
+        guard agentIds.isSuperset(of: teammateIds) else { return }
+
+        // The list leaves out a foreground agent that a listed agent launched, although it still works.
+        let launchedByMain = session.subagents.idsLaunchedByMainAgent
+        let mayHaveNestedAgents = session.subagents.agents.contains { $0.isRunning && taskIds.contains($0.id) }
+        session.removeLostSubagents {
+            !taskIds.contains($0.id)
+                && (launchedByMain.contains($0.id) || !mayHaveNestedAgents)
+                && event.timestamp.timeIntervalSince($0.startedAt) > backgroundTaskListMaxAge
+        }
+    }
+
+    /// The tool name, with the file name for file tools or the start of the command for Bash.
+    private static func activity(of event: StateEvent) -> String? {
+        guard let toolName = event.stringValue(forKey: "tool_name") else { return nil }
+        let path = event.stringValue(forKey: "tool_input.file_path")
+            ?? event.stringValue(forKey: "tool_input.notebook_path")
+        let command = toolName == "Bash" ? event.stringValue(forKey: "tool_input.command") : nil
+        let target = path.map { ($0 as NSString).lastPathComponent } ?? command
+        return [toolName, target].compactMap { $0 }
+            .map { VisibleText.singleLine($0, limit: 100) }
+            .joined(separator: ": ")
+    }
+
+    /// The Agent tool's response links the launched agent to the event's sender and to the task description.
+    private func linkLaunchedSubagent(_ event: StateEvent) {
+        guard event.event == .postToolUse,
+              let launchedId = event.stringValue(forKey: "tool_response.agentId") else { return }
+        let description = VisibleText.singleLine(event.stringValue(forKey: "tool_input.description") ?? "", limit: 100)
+        registry.patch(event.sessionId) { s in
+            if event.isSubagent != true { s.subagents.noteLaunchByMainAgent(launchedId) }
+            if !description.isEmpty { s.subagents.describe(launchedId, as: description) }
+        }
+    }
+
+    /// Claude Code also runs UserPromptSubmit when a background agent reports back to its session.
+    private static func isBackgroundTaskReport(_ prompt: String) -> Bool {
+        prompt.hasPrefix("<task-notification>")
+    }
+
+    /// Compaction continues the session, while its background agents keep working and waiting for answers.
+    /// Any other start replaces it, and removing the old one hands its requests back.
     private func handleSessionStart(_ event: StateEvent) {
-        let session = Session(
-            id: event.sessionId,
-            tool: event.tool,
-            cwd: event.cwd ?? FileManager.default.currentDirectoryPath,
-            terminalApp: event.terminalApp,
-            terminalTty: event.terminalTty,
-            terminalSessionId: event.terminalSessionId,
-            startedAt: event.timestamp,
-            currentState: .idle,
-            stateSince: event.timestamp
-        )
-        registry.upsert(session)
-        pruneStaleSiblings(of: session)
+        if event.stringValue(forKey: "source") != "compact" {
+            registry.remove(event.sessionId)
+        }
+        handleStateEvent(event)
+        if let session = registry.session(event.sessionId) { pruneStaleSiblings(of: session) }
     }
 
     /// If an old session already exists for the same (tool, cwd), treat it as a dead bubble whose session_end never arrived and clear it
@@ -161,11 +257,15 @@ public final class EventRouter {
     /// clear everything just because cwd / host match. The only criterion is "still alive": whether lastActivityAt is older than stalenessThreshold.
     /// State can't be the criterion - `idle` isn't terminal; it's the resting state of a live session between turns (responding →
     /// completed → idle), and a sibling panel that just answered drops to idle within seconds. Judging by terminal state would kill legitimate siblings.
+    ///
+    /// Running subagents also count as alive: one long command sends no events, and later subagent events
+    /// would not bring the bubble back.
     private static let stalenessThreshold: TimeInterval = 90
     private func pruneStaleSiblings(of new: Session) {
         let now = Date()
         let victims = registry.activeSessions(of: new.tool).filter { other in
-            guard other.id != new.id, other.cwd == new.cwd, other.pendingRequests.isEmpty else { return false }
+            guard other.id != new.id, other.cwd == new.cwd,
+                  other.pendingRequests.isEmpty, other.subagents.runningCount == 0 else { return false }
             return now.timeIntervalSince(other.lastActivityAt) > Self.stalenessThreshold
         }
         for v in victims {
@@ -204,7 +304,7 @@ public final class EventRouter {
         }
 
         // Update session fields with details carried by the event.
-        registry.patch(event.sessionId) { s in
+        registry.patch(event.sessionId, at: event.timestamp) { s in
             // A subagent can run in its own worktree; the bubble keeps showing its session's directory.
             if let cwd = event.cwd, event.isSubagent != true { s.cwd = cwd }
             // Terminal info: use the latest event that has a value (also fills in after an old session is restored).
@@ -214,7 +314,9 @@ public final class EventRouter {
 
             switch event.event {
             case .userPrompt:
-                if let snippet = event.stringValue(forKey: "prompt") {
+                let prompt = event.stringValue(forKey: "prompt")
+                let isReport = Self.isBackgroundTaskReport(prompt ?? "")
+                if let snippet = prompt, !isReport {
                     s.lastPromptSnippet = String(snippet.prefix(256))
                     // Refresh the title on every prompt: the session title follows the current context instead of freezing on the first prompt.
                     // Otherwise, after several prompts, the bubble header would still show the start of the first one.
@@ -229,12 +331,14 @@ public final class EventRouter {
                 // New turn: clear the previous turn's assistant ending so the "thinking" context
                 // doesn't still show an irrelevant reply from minutes ago.
                 s.lastAssistantMessage = nil
+                if !isReport { s.subagents.removeFinished() }
             case .askUser where !event.isSyncRequest:
                 let q = event.stringValue(forKey: "tool_input.question")
                        ?? event.stringValue(forKey: "message")
                        ?? "Claude is waiting for your answer"
                 s.pendingQuestion = q
             case .stop:
+                Self.removeSubagentsMissingFromBackgroundTasks(event, in: &s)
                 // hopet-emit has already extracted the last assistant text from the transcript and truncated it to 120 characters;
                 // store it on the session for the default bubble's second line. An empty string counts as missing and becomes nil.
                 if let msg = event.stringValue(forKey: "assistant_message") {
@@ -249,7 +353,7 @@ public final class EventRouter {
             }
         }
 
-        // The queue decides the state for a request that waits for a reply, see SessionRegistry.updateRequests.
+        // The queue decides the state for a request that waits for a reply, see SessionStateMachine.shownState.
         if !event.isSyncRequest, let next = SessionStateMachine.nextState(
             from: registry.session(event.sessionId)?.mainAgentState ?? .idle,
             event: event.event

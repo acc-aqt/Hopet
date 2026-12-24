@@ -5,7 +5,7 @@ import SwiftUI
 public final class PetWindow: NSPanel {
     /// Pet stage width. The seal (128px) is pinned to the window bottom and bubbles stack upward from above its head;
     /// the width fits the widest bubble card (plan-approval = 320) plus margin. The window height is no longer fixed; instead
-    /// PetStageView computes it from the actual bubble count (see `stageHeight(sessions:)`) and
+    /// PetStageView computes it from the actual bubble count (see `stageHeight(sessions:expandedSubagentLists:)`) and
     /// PetWindowController applies it to the frame dynamically. With no bubbles the window only fits the seal, avoiding empty space on top
     /// and a seal pinned to the window bottom that can't be dragged into the upper half of the screen.
     /// Dragging is constrained to screen.visibleFrame via constrainFrameRect, so it never leaves the screen.

@@ -81,6 +81,31 @@ final class HookInstallerTests: XCTestCase {
                        ["say failed", "\(emitPath) --tool claude-code --event stop_failure"])
     }
 
+    func testSubagentHooksReachAnOlderInstallationAndKeepUserHooks() throws {
+        try installer.install(.claudeCode)
+        var json = try readSettings()
+        var hooks = try XCTUnwrap(json["hooks"] as? [String: Any])
+        hooks["SubagentStart"] = nil
+        hooks["SubagentStop"] = [["matcher": "Explore", "hooks": [["type": "command", "command": "say done"]]]]
+        json["hooks"] = hooks
+        try JSONSerialization.data(withJSONObject: json).write(to: settings)
+        XCTAssertFalse(installer.isUpToDate(.claudeCode))
+
+        try installer.install(.claudeCode)
+
+        XCTAssertTrue(installer.isUpToDate(.claudeCode))
+        XCTAssertEqual(try hookCommands(in: readSettings(), key: "SubagentStart"),
+                       ["\(emitPath) --tool claude-code --event subagent_start"])
+        XCTAssertEqual(try hookCommands(in: readSettings(), key: "SubagentStop"),
+                       ["say done", "\(emitPath) --tool claude-code --event subagent_stop"])
+        XCTAssertEqual(try hookGroups(in: readSettings(), key: "SubagentStop").first?["matcher"] as? String, "Explore")
+
+        try installer.uninstall(.claudeCode)
+
+        XCTAssertEqual((try readSettings()["hooks"] as? [String: Any])?.keys.sorted(), ["SubagentStop"])
+        XCTAssertEqual(try hookCommands(in: readSettings(), key: "SubagentStop"), ["say done"])
+    }
+
     func testInstallKeepsUserCommandThatSharesAGroupWithHopet() throws {
         try writeSettings(mixedGroupSettings)
 

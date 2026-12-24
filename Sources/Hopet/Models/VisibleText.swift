@@ -21,6 +21,12 @@ public enum VisibleText {
         return escape(String(text.prefix(limit))) + "… (+\(text.count - limit) chars)"
     }
 
+    /// The start of the text on one line, for labels: line breaks and runs of whitespace become single spaces.
+    public static func singleLine(_ text: String, limit: Int) -> String {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return escape(String(line.prefix(limit))) + (line.count > limit ? "…" : "")
+    }
+
     /// Format characters cover bidi overrides/isolates and zero-width characters, which can reorder or hide what runs.
     private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.properties.generalCategory {

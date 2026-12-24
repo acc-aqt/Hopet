@@ -133,8 +133,11 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
     public var terminalTty: String?
     public var terminalSessionId: String?
     public let startedAt: Date
-    public var currentState: PetState
-    public var stateSince: Date
+    /// The state the bubble shows and the pet is aggregated from. Derived by `refreshShownState(at:)`.
+    public private(set) var currentState: PetState
+    public private(set) var stateSince: Date
+    /// The state the main agent's events act on. Open requests and running subagents can hide it.
+    public internal(set) var mainAgentState: PetState
     /// Timestamp of the last event of any kind or change of the request queue; used for stale session cleanup (hosts like the VS Code extension that never send session_end).
     public var lastActivityAt: Date
     public var lastPromptSnippet: String?
@@ -147,10 +150,9 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
     /// When `pendingAskUser` also exists, the bubble prefers the structured `pendingAskUser` for rendering and allows answering directly.
     public var pendingQuestion: String?
     /// Open permission, plan and AskUserQuestion requests of all agents, oldest first. The first one is shown.
-    /// Changed only through `SessionRegistry.updateRequests`, which keeps `currentState` in step.
+    /// Changed only through `SessionRegistry.updateRequests`, which also counts as activity.
     public internal(set) var pendingRequests: [PendingRequest] = []
-    /// What the main agent is doing while open requests keep `currentState` on a waiting state; nil without open requests.
-    public internal(set) var stateBehindRequests: PetState?
+    public internal(set) var subagents = SubagentList()
 
     public init(
         id: String,
@@ -178,6 +180,7 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
         self.startedAt = startedAt
         self.currentState = currentState
         self.stateSince = stateSince
+        self.mainAgentState = currentState
         self.lastActivityAt = lastActivityAt
         self.lastPromptSnippet = lastPromptSnippet
         self.lastAssistantMessage = lastAssistantMessage
@@ -211,8 +214,19 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// The state the main agent's events act on.
-    public var mainAgentState: PetState { stateBehindRequests ?? currentState }
+    /// Called by `SessionRegistry` after every change. `stateSince` moves only when the shown state changes.
+    mutating func refreshShownState(at timestamp: Date) {
+        let shown = SessionStateMachine.shownState(
+            mainAgent: mainAgentState,
+            firstRequest: pendingRequests.first,
+            hasRunningSubagents: subagents.runningCount > 0
+        )
+        // A celebration that is hidden is skipped, not postponed: it belongs to the end of the main turn.
+        if mainAgentState == .completed, shown != .completed { mainAgentState = .idle }
+        guard shown != currentState else { return }
+        currentState = shown
+        stateSince = timestamp
+    }
 
     /// Current pending kind: the shown request, otherwise the legacy question.
     /// The order matches SessionBubbleView's card selection.
@@ -244,7 +258,7 @@ public struct Session: Codable, Identifiable, Hashable, Sendable {
         return currentState.isRunning ? "running \(unit)" : "\(unit) ago"
     }
 
-    private static func humanDuration(_ seconds: Int) -> String {
+    static func humanDuration(_ seconds: Int) -> String {
         if seconds < 60 { return "\(seconds)s" }
         if seconds < 3600 { return "\(seconds / 60)m" }
         return "\(seconds / 3600)h"

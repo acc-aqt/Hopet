@@ -1,9 +1,23 @@
 import Foundation
 
-/// Per-session state transition function (architecture doc §7.1 / §7.2).
-/// Pure function for easy unit testing; does not hold a Session directly.
+/// Per-session state functions (architecture doc §7.1 / §7.2).
+/// Pure functions for easy unit testing; they do not hold a Session directly.
 public enum SessionStateMachine {
-    /// Given the current state and an event, returns the next state; nil means "ignore the event, state unchanged".
+    /// What a session shows. An open request needs the user, so it comes first. Otherwise the main agent's own
+    /// state wins, except that a session whose main turn is over looks busy while subagents run.
+    public static func shownState(
+        mainAgent: PetState, firstRequest: PendingRequest?, hasRunningSubagents: Bool
+    ) -> PetState {
+        if let firstRequest { return firstRequest.waitingState }
+        switch mainAgent {
+        case .idle, .completed:
+            return hasRunningSubagents ? .toolUse : mainAgent
+        case .responding, .thinking, .toolUse, .permissionPrompt, .askUser, .errorInterrupted:
+            return mainAgent
+        }
+    }
+
+    /// Given the main agent's state and one of its events, returns the next state; nil means "ignore the event, state unchanged".
     public static func nextState(from current: PetState, event: EventKind) -> PetState? {
         switch (current, event) {
         case (_, .sessionStart):
@@ -17,28 +31,16 @@ public enum SessionStateMachine {
         case (.responding, .preToolUse), (.thinking, .preToolUse), (.idle, .preToolUse):
             return .toolUse
 
-        // post_tool_use: toolUse / permissionPrompt → responding
-        case (.toolUse, .postToolUse),
-             (.permissionPrompt, .postToolUse):
+        // post_tool_use: toolUse → responding
+        case (.toolUse, .postToolUse):
             return .responding
 
-        // permission_ask / ask_user: any state that is not already waiting for the user.
-        // idle covers cold start, where the request creates the session. completed and errorInterrupted
-        // cover background subagents, which can ask after their parent's turn has ended.
-        case (.responding, .permissionAsk),
-             (.thinking, .permissionAsk),
-             (.toolUse, .permissionAsk),
-             (.idle, .permissionAsk),
-             (.completed, .permissionAsk),
-             (.errorInterrupted, .permissionAsk):
-            return .permissionPrompt
-
+        // ask_user: the PreToolUse that announces a question. The request that follows it, like every
+        // permission_ask, joins the queue instead, see `shownState`. idle covers cold start.
         case (.responding, .askUser),
              (.thinking, .askUser),
              (.toolUse, .askUser),
-             (.idle, .askUser),
-             (.completed, .askUser),
-             (.errorInterrupted, .askUser):
+             (.idle, .askUser):
             return .askUser
 
         // ask_user_resolved: askUser returns to responding
@@ -57,7 +59,6 @@ public enum SessionStateMachine {
         case (.responding, .stop),
              (.thinking, .stop),
              (.toolUse, .stop),
-             (.permissionPrompt, .stop),
              (.askUser, .stop):
             return .completed
 

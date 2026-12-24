@@ -4,76 +4,18 @@ import XCTest
 /// Several agents of one session ask at once. Hook frames go in through `EventRouter.handleRaw(_:channel:)`;
 /// the shown request, session state and reply bytes come out. See DevDocs/architecture.md §7.2.
 @MainActor
-final class RequestQueueTests: XCTestCase {
-    private var registry: SessionRegistry!
-    private var prompter: PermissionPrompter!
-    private var router: EventRouter!
-
-    override func setUp() async throws {
-        registry = SessionRegistry()
-        prompter = PermissionPrompter(registry: registry)
-        router = EventRouter(registry: registry, permissionPrompter: prompter)
-    }
-
-    override func tearDown() async throws {
-        router = nil
-        prompter = nil
-        registry = nil
-    }
-
+final class RequestQueueTests: HookEventTestCase {
     // MARK: - Helpers
-
-    @discardableResult
-    private func send(
-        _ kind: EventKind,
-        session: String = "main",
-        at timestamp: Date = Date(),
-        agent: String? = nil,
-        agentType: String? = "Explore",
-        requestId: String? = nil,
-        payload: [String: Any] = [:]
-    ) throws -> HookPeer {
-        var payload = payload
-        var envelope: [String: Any] = [
-            "schema": 1,
-            "sessionId": session,
-            "tool": "claude-code",
-            "event": kind.rawValue,
-            "timestamp": ISO8601DateFormatter().string(from: timestamp),
-            "cwd": "/tmp/project",
-        ]
-        if let agent {
-            envelope["isSubagent"] = true
-            payload["agent_id"] = agent
-            payload["agent_type"] = agentType
-        }
-        envelope["requestId"] = requestId
-        envelope["payload"] = payload
-        let peer = try HookPeer()
-        router.handleRaw(try JSONSerialization.data(withJSONObject: envelope), channel: peer.channel)
-        return peer
-    }
-
-    private func askPermission(_ requestId: String, agent: String? = nil) throws -> HookPeer {
-        try send(.permissionAsk, agent: agent, requestId: requestId,
-                 payload: ["tool_name": "Bash", "tool_input": ["command": "ls"]])
-    }
 
     private func askPlanApproval(_ requestId: String, agent: String? = nil) throws -> HookPeer {
         try send(.permissionAsk, agent: agent, requestId: requestId,
                  payload: ["tool_name": "ExitPlanMode", "tool_input": ["plan": "Do it"]])
     }
 
-    private func askQuestion(_ requestId: String, agent: String? = nil) throws -> HookPeer {
-        try send(.permissionAsk, agent: agent, requestId: requestId,
-                 payload: ["tool_name": "AskUserQuestion", "tool_input": ["questions": [["question": "\(requestId)?"]]]])
-    }
-
     private func decide(_ requestId: String, _ decision: String = "allow") {
         prompter.resolve(sessionId: "main", requestId: requestId, decision: decision)
     }
 
-    private var session: Session? { registry.session("main") }
     private var state: PetState? { session?.currentState }
     private var shownRequest: String? {
         session?.pendingPermission?.requestId ?? session?.pendingAskUser?.requestId
@@ -211,6 +153,19 @@ final class RequestQueueTests: XCTestCase {
         }
     }
 
+    func testStopOfASubagentReleasesOnlyItsOwnRequests() throws {
+        try send(.userPrompt)
+        let main = try askPermission("r1")
+        let stopped = try [askPermission("r2", agent: "a"), askQuestion("q3", agent: "a")]
+        let other = try askQuestion("q4", agent: "b")
+
+        try send(.subagentStop, agent: "a")
+        XCTAssertEqual(stopped.map { $0.outcome() }, [.handedBack, .handedBack])
+        XCTAssertEqual(main.outcome(), .waiting)
+        XCTAssertEqual(other.outcome(), .waiting)
+        XCTAssertEqual(session?.pendingRequests.map(\.requestId), ["r1", "q4"])
+    }
+
     func testEndOfMainTurnReleasesOnlyRequestsOfTheMainAgent() throws {
         try send(.userPrompt)
         let permission = try askPermission("r1")
@@ -229,7 +184,7 @@ final class RequestQueueTests: XCTestCase {
             #"{"decision":"allow","requestId":"q2","schema":1,"#
                 + #""updatedInput":{"answers":{"q2?":"Yes"},"questions":[{"question":"q2?"}]}}"#
         ))
-        XCTAssertEqual(state, .idle)
+        XCTAssertEqual(state, .toolUse, "the agent goes on")
     }
 
     func testEndOfMainTurnStillCelebratesAfterReleasingItsRequests() throws {
@@ -309,13 +264,36 @@ final class RequestQueueTests: XCTestCase {
         XCTAssertEqual(shownRequest, "r1")
     }
 
-    /// Claude Code sends SessionStart again for a session that is resumed or compacted.
+    /// Claude Code sends SessionStart again for a session that is resumed.
     func testRestartedSessionHandsBackRequestsOfItsPredecessor() throws {
         try send(.userPrompt)
         let hooks = try [askPermission("r1"), askQuestion("q2", agent: "a")]
         try send(.sessionStart)
         XCTAssertEqual(hooks.map { $0.outcome() }, [.handedBack, .handedBack])
         XCTAssertNil(shownRequest)
+        XCTAssertEqual(state, .idle)
+    }
+
+    /// Compaction continues the session, so a background agent still waits for its answer.
+    func testCompactionKeepsRequestsOfSubagents() throws {
+        try send(.userPrompt, payload: ["prompt": "fix the login bug"])
+        let main = try askPermission("r1")
+        let agent = try askPermission("r2", agent: "a")
+
+        try send(.sessionStart, payload: ["source": "compact"])
+        XCTAssertEqual(main.outcome(), .handedBack, "the main agent cannot wait during a compaction")
+        XCTAssertEqual(agent.outcome(), .waiting)
+        XCTAssertEqual(shownRequest, "r2")
+        XCTAssertEqual(state, .permissionPrompt)
+        XCTAssertEqual(session?.title, "fix the login bug")
+
+        decide("r2")
+        XCTAssertEqual(agent.outcome(), .replied(#"{"decision":"allow","requestId":"r2","schema":1}"#))
+        XCTAssertEqual(state, .toolUse, "the agent goes on")
+    }
+
+    func testCompactionOfAnUnknownSessionCreatesIt() throws {
+        try send(.sessionStart, payload: ["source": "compact"])
         XCTAssertEqual(state, .idle)
     }
 
@@ -379,29 +357,31 @@ final class RequestQueueTests: XCTestCase {
         XCTAssertEqual(state, .toolUse)
     }
 
-    /// A subagent's request answered after the main turn ended must not make the session look busy.
-    func testEmptyQueueRestoresRestingStateAfterTheTurnEnded() throws {
-        let endings: [(EventKind, PetState)] = [(.stop, .idle), (.stopFailure, .errorInterrupted), (.sessionStart, .idle)]
-        for (turnEnd, restingState) in endings {
+    /// The subagent that asked goes on after the answer, so the session is busy, but its main turn does not start again.
+    func testEmptyQueueAfterTheTurnEndedShowsTheRunningSubagent() throws {
+        let endings: [(EventKind, PetState)] = [
+            (.stop, .toolUse), (.stopFailure, .errorInterrupted), (.sessionStart, .toolUse),
+        ]
+        for (turnEnd, stateAfterAnswer) in endings {
             try send(.userPrompt)
             try send(turnEnd)
             try withExtendedLifetime(askPermission("r1", agent: "a")) {
                 XCTAssertEqual(state, .permissionPrompt, "\(turnEnd)")
                 decide("r1")
-                XCTAssertEqual(state, restingState, "\(turnEnd)")
+                XCTAssertEqual(state, stateAfterAnswer, "\(turnEnd)")
             }
         }
     }
 
     func testTurnEndKeepsSubagentRequestWaiting() throws {
-        for (turnEnd, restingState) in [(EventKind.stop, PetState.idle), (.stopFailure, .errorInterrupted)] {
+        for (turnEnd, stateAfterAnswer) in [(EventKind.stop, PetState.toolUse), (.stopFailure, .errorInterrupted)] {
             try send(.userPrompt)
             let hook = try askPermission("r1", agent: "a")
             try send(turnEnd)
             XCTAssertEqual(state, .permissionPrompt, "\(turnEnd)")
             XCTAssertEqual(hook.outcome(), .waiting, "\(turnEnd)")
             decide("r1")
-            XCTAssertEqual(state, restingState, "\(turnEnd)")
+            XCTAssertEqual(state, stateAfterAnswer, "\(turnEnd)")
         }
     }
 

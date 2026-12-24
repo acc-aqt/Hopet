@@ -21,6 +21,8 @@ public struct SessionBubbleView: View {
     let isLeader: Bool
     /// Description: shows "running for X" while running, "X ago" when idle.
     let stateDurationPhrase: String
+    /// Current time for the elapsed times in the subagent list.
+    let now: Date
     /// (decision, reason). `decision` is one of {"allow", "deny", "ask"}; `reason` only matters on the deny path
     /// (carrying plan-approval's default "Keep planning" reason or the user's custom feedback).
     let onResolvePermission: (String, String?) -> Void
@@ -30,21 +32,26 @@ public struct SessionBubbleView: View {
     /// Manual close: the user clicks the ✕ in the top-right of defaultCard / askUserCard.
     /// A live session closed by mistake is rebuilt on the next state event's cold start (see InputCoordinator.dismissSession).
     let onDismiss: () -> Void
+    let onToggleSubagentList: () -> Void
 
     public init(
         bubble: SessionBubble,
         isLeader: Bool,
         stateDurationPhrase: String,
+        now: Date,
         onResolvePermission: @escaping (String, String?) -> Void = { _, _ in },
         onResolveAskUser: @escaping ([String: String], Bool) -> Void = { _, _ in },
-        onDismiss: @escaping () -> Void = {}
+        onDismiss: @escaping () -> Void = {},
+        onToggleSubagentList: @escaping () -> Void = {}
     ) {
         self.bubble = bubble
         self.isLeader = isLeader
         self.stateDurationPhrase = stateDurationPhrase
+        self.now = now
         self.onResolvePermission = onResolvePermission
         self.onResolveAskUser = onResolveAskUser
         self.onDismiss = onDismiss
+        self.onToggleSubagentList = onToggleSubagentList
     }
 
     @FocusState private var inputFocused: Bool
@@ -584,6 +591,7 @@ public struct SessionBubbleView: View {
     /// - Line 1: status dot + `cwd · title` (cwd only without a title) + stateDurationPhrase on the right
     /// - Line 2: the start of Claude's most recent reply, 9pt secondary, at most 2 lines; falls back to the status badge without a reply
     ///   (the first line's right side already carries timing via the duration phrase; this fallback avoids an empty line jittering the card)
+    /// - Below: the subagent list, once the session has subagents
     private var defaultCard: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 8) {
@@ -613,6 +621,15 @@ public struct SessionBubbleView: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if !bubble.subagents.isEmpty {
+                SubagentListView(
+                    subagents: bubble.subagents,
+                    isExpanded: bubble.isSubagentListExpanded,
+                    now: now,
+                    onToggle: onToggleSubagentList
+                )
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)

@@ -92,7 +92,10 @@ public final class PetWindowController {
                 self?.dragEnded()
             }
         )
-        let initialHeight = PetStageView.stageHeight(sessions: registry.activeSessions)
+        let initialHeight = PetStageView.stageHeight(
+            sessions: registry.activeSessions,
+            expandedSubagentLists: registry.expandedSubagentLists
+        )
         let hosting = FirstClickHostingView(rootView: stageView)
         hosting.frame = NSRect(origin: .zero, size: NSSize(width: PetWindow.stageWidth, height: initialHeight))
 

@@ -156,12 +156,14 @@ for (k, v) in args.excludes {
 
 // MARK: - Build StateEvent payload (whitelist fields only)
 
+let launchedAgentIdKey = "tool_response.agentId"
 let allowedKeys: [String] = [
     "tool_name",
     "tool_input",                   // For AskUserQuestion, keep the whole original tool_input; the bubble needs the questions list
     "tool_input.command",
     "tool_input.file_path",
     "tool_input.question",
+    launchedAgentIdKey,             // Links the Agent tool's description to the launched agent; nothing else of a response is forwarded
     // The UserPromptSubmit hook's prompt: Hopet uses it to generate the session title.
     // Without it in the allowlist, the bubble always falls back to cwd as the title.
     "prompt",
@@ -179,9 +181,16 @@ let allowedKeys: [String] = [
     "source"
 ]
 
+/// A subagent passes its report to its parent as the input of this tool. Reports stay out of the app.
+let reportToolName = "SubagentHandback"
+let carriesReport = stringify(hookJson["tool_name"]) == reportToolName
+
 var safePayload: [String: Any] = [:]
 for path in allowedKeys {
+    if carriesReport, path.hasPrefix("tool_input") { continue }
     if var v = value(at: path, in: hookJson) {
+        // Responses of other tools can hold any data under the same name.
+        if path == launchedAgentIdKey, !(v is String) || stringify(hookJson["tool_name"]) != "Agent" { continue }
         // Strip leading context tag blocks from the prompt field first, then apply the generic truncation. If it's all tags, fall back to the original,
         // so there's at least something to see.
         if path == "prompt", let s = v as? String {
@@ -192,6 +201,26 @@ for path in allowedKeys {
             v = String(s.prefix(256))
         }
         safePayload[path] = v
+    }
+}
+
+// MARK: - Stop hook: background tasks
+//
+// Hopet removes subagents that are missing from this list. Only the end of a main turn needs it, and tasks also carry
+// descriptions and commands, so it is not part of allowedKeys. See architecture.md §8.4.3.
+
+let allowedBackgroundTaskKeys = ["id", "type", "status"]
+/// Keeps the frame below the 1 MiB cap. A longer list is left out, because a shortened one would report agents as gone.
+let maxBackgroundTasks = 200
+
+if eventRaw == "stop",
+   let tasks = hookJson["background_tasks"] as? [[String: Any]], tasks.count <= maxBackgroundTasks {
+    safePayload["background_tasks"] = tasks.map { task in
+        var safeTask: [String: String] = [:]
+        for key in allowedBackgroundTaskKeys {
+            if let text = task[key] as? String { safeTask[key] = String(text.prefix(256)) }
+        }
+        return safeTask
     }
 }
 
